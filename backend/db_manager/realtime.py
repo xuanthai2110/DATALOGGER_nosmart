@@ -430,7 +430,7 @@ class RealtimeDB(BaseDB):
             return self._deserialize_schedule_row(to_dataclass(ControlScheduleResponse, row))
 
     def patch_schedule(self, schedule_id: int, data: ControlScheduleUpdate):
-        data_dict = asdict(data)
+        data_dict = self._serialize_schedule_dict(asdict(data))
         fields = [f"{k} = ?" for k, v in data_dict.items() if v is not None]
         values = [v for v in data_dict.values() if v is not None]
         if not fields: return

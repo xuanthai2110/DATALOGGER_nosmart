@@ -366,7 +366,7 @@ class ControlService:
         limit_watts: float,
         stop_event: threading.Event,
     ) -> None:
-        interval = max(1, int(settings.PROJECT_MAXP_CONTROL_INTERVAL_SEC))
+        interval = max(0.05, float(settings.PROJECT_MAXP_CONTROL_INTERVAL_SEC))
         try:
             while not stop_event.is_set():
                 if stop_event.wait(timeout=interval):
@@ -467,10 +467,27 @@ class ControlService:
             )
             return []
 
-        server_ids = set(schedule.inverter_ids)  # list[int] — Server ID của inverter
+        server_ids = set()
+        for x in schedule.inverter_ids:
+            try:
+                server_ids.add(int(x))
+            except (ValueError, TypeError):
+                pass
 
-        # Ưu tiên: map qua inv.server_id
-        targets = [inv for inv in all_inverters if getattr(inv, "server_id", None) in server_ids]
+        def _get_inv_server_id(inv):
+            raw = getattr(inv, 'server_id', None)
+            if raw is None:
+                return None
+            try:
+                return int(raw)
+            except (ValueError, TypeError):
+                return None
+
+        # Uu tien: map qua inv.server_id (chuan hoa int) va inverter dang active
+        targets = [
+            inv for inv in all_inverters
+            if getattr(inv, 'is_active', True) and _get_inv_server_id(inv) in server_ids
+        ]
 
         if not targets:
             logger.warning(
@@ -485,6 +502,76 @@ class ControlService:
         )
         return targets
 
+    def _group_maxp_loop_worker(
+        self,
+        schedule: ControlScheduleResponse,
+        limit_watts: float,
+        stop_event: threading.Event,
+    ) -> None:
+        interval = max(0.05, float(settings.PROJECT_MAXP_CONTROL_INTERVAL_SEC))
+        schedule_id = schedule.id
+        project_id = schedule.project_id
+        try:
+            while not stop_event.is_set():
+                if stop_event.wait(timeout=interval):
+                    break
+                project_item = self._find_project_item(project_id)
+                if not project_item:
+                    logger.error(
+                        "[ControlService] GROUP MAXP loop schedule=%s: project %s missing from config",
+                        schedule_id,
+                        project_id,
+                    )
+                    break
+                group_inverters = self._find_group_inverters(project_item, schedule)
+                if not group_inverters:
+                    logger.error(
+                        "[ControlService] GROUP MAXP loop schedule=%s: no group inverters resolved",
+                        schedule_id,
+                    )
+                    break
+                with self._control_priority_for(group_inverters):
+                    power_map = self._collect_read_power_w_map(group_inverters)
+                    if power_map is None:
+                        logger.error("[ControlService] GROUP MAXP tick schedule=%s aborted: power read failed", schedule_id)
+                        continue
+                    sp = self._build_maxp_setpoints_kw(group_inverters, limit_watts, power_map)
+                    logger.info(
+                        "[ControlService] GROUP MAXP tick schedule=%s project=%s powers=%s setpoints_kw=%s",
+                        schedule_id,
+                        project_id,
+                        power_map,
+                        {iid: round(sp.get(iid, 0), 4) for iid in sp},
+                    )
+                    self._write_maxp_setpoints_kw(group_inverters, sp, schedule_id)
+        finally:
+            with self._project_maxp_lock:
+                self._project_maxp_stop_events.pop(schedule_id, None)
+
+    def _start_group_maxp_loop(
+        self,
+        schedule: ControlScheduleResponse,
+        limit_watts: float,
+    ) -> None:
+        schedule_id = schedule.id
+        with self._project_maxp_lock:
+            if schedule_id in self._project_maxp_stop_events:
+                logger.warning(
+                    "[ControlService] GROUP MAXP loop already running for schedule=%s",
+                    schedule_id,
+                )
+                return
+            stop_event = threading.Event()
+            self._project_maxp_stop_events[schedule_id] = stop_event
+
+        thread = threading.Thread(
+            target=self._group_maxp_loop_worker,
+            args=(schedule, float(limit_watts), stop_event),
+            name=f"group_maxp_schedule_{schedule_id}",
+            daemon=True,
+        )
+        thread.start()
+
     def _apply_group_scope(self, project_item, schedule: ControlScheduleResponse) -> bool:
         """Áp dụng lệnh điều khiển cho nhóm inverter GROUP. Các inverter ngoài nhóm không bị ảnh hưởng."""
         group_inverters = self._find_group_inverters(project_item, schedule)
@@ -496,7 +583,7 @@ class ControlService:
             return False
 
         if schedule.mode == "MAXP" and schedule.limit_watts is not None:
-            # MAXP cho GROUP: phân bổ theo tỉ lệ công suất đo được (1 lần, không loop như PROJECT)
+            # MAXP cho GROUP: phân bổ theo tỉ lệ công suất đo được và khởi động vòng lặp kín 10s
             power_map = self._collect_read_power_w_map(group_inverters)
             if power_map is None:
                 logger.error("[ControlService] GROUP MAXP schedule=%s aborted: power read failed", schedule.id)
@@ -512,7 +599,10 @@ class ControlService:
                     power_map.get(inv.id),
                     sp.get(inv.id, 0.0),
                 )
-            return self._write_maxp_setpoints_kw(group_inverters, sp, schedule.id)
+            if not self._write_maxp_setpoints_kw(group_inverters, sp, schedule.id):
+                return False
+            self._start_group_maxp_loop(schedule, float(schedule.limit_watts))
+            return True
 
         if schedule.mode in ("PERCENT", "LIMIT_PERCENT") and schedule.limit_percent is not None:
             logger.info(
@@ -529,6 +619,7 @@ class ControlService:
 
     def _reset_group_scope(self, project_item, schedule: ControlScheduleResponse) -> bool:
         """Chỉ reset (100%) các inverter trong nhóm GROUP. Inverter ngoài nhóm không bị ảnh hưởng."""
+        self._stop_project_maxp_loop(schedule.id)
         group_inverters = self._find_group_inverters(project_item, schedule)
         if not group_inverters:
             logger.error(
