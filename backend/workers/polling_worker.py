@@ -9,7 +9,7 @@ from backend.core import settings
 logger = logging.getLogger(__name__)
 
 class PollingWorker(threading.Thread):
-    def __init__(self, project_svc: ProjectService, cache_db: CacheDB, realtime_db: RealtimeDB = None, logic_worker = None, interval: float = 10.0):
+    def __init__(self, project_svc: ProjectService, cache_db: CacheDB, realtime_db: RealtimeDB = None, logic_worker = None, interval: float = 10.0, mqtt_sub = None):
         super().__init__()
         self.cache_db = cache_db
         self.logic_worker = logic_worker
@@ -17,6 +17,7 @@ class PollingWorker(threading.Thread):
         self.interval = interval
         self.daemon = True
         self._stop_event = threading.Event()
+        self.mqtt_sub = mqtt_sub
         
         # Đặt lại trạng thái bận của các cổng truyền thông khi khởi động dịch vụ Polling
         try:
@@ -36,6 +37,28 @@ class PollingWorker(threading.Thread):
                 logger.info("--- Starting new Polling Cycle ---")
                 # 1. Lấy cấu hình từ cache (hoặc database nếu hết hạn)
                 polling_config = self.service.get_polling_config()
+                
+                # Sắp xếp ưu tiên: Dự án có client xem realtime hoặc mode Realtime quét trước
+                if self.mqtt_sub and hasattr(self.mqtt_sub, "realtime_clients"):
+                    def _get_priority(cfg_item):
+                        p = cfg_item.get("project")
+                        if not p:
+                            return 2
+                        sid = getattr(p, "server_id", None)
+                        has_clients = False
+                        if sid is not None:
+                            for k, v in self.mqtt_sub.realtime_clients.items():
+                                if str(k) == str(sid) and len(v) > 0:
+                                    has_clients = True
+                                    break
+                        is_rt_mode = getattr(p, "telemetry_mode", "Realtime") == "Realtime"
+                        if has_clients:
+                            return 0
+                        elif is_rt_mode:
+                            return 1
+                        return 2
+
+                    polling_config = sorted(polling_config, key=_get_priority)
                 
                 for item in polling_config:
                     project = item["project"]

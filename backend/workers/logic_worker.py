@@ -146,9 +146,11 @@ class LogicWorker(threading.Thread):
         if any_inv_changed:
             logger.info(f"LogicWorker: Status/Fault changed for project {project_id}. Triggering immediate build.")
             self._trigger_immediate(project_id)
+            self._publish_realtime_mqtt(project_id)
+    
 
-        # 6. Publish telemetry realtime lên MQTT (chu kỳ 10s/lần)
-        self._publish_realtime_mqtt(project_id)
+        # 6. Routine realtime MQTT 10s hiện do RealtimePublisherWorker đảm nhiệm độc lập
+
 
     def _trigger_immediate(self, project_id: int):
         if self.build_tele_worker:

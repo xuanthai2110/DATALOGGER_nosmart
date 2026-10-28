@@ -16,6 +16,7 @@ from backend.workers.build_tele_worker import BuildTeleWorker
 from backend.workers.schedule_worker import ScheduleWorker
 from backend.workers.evn_command_worker import EVNCommandWorker
 from backend.workers.zero_export_worker import ZeroExportWorker
+from backend.workers.realtime_publisher_worker import RealtimePublisherWorker
 from backend.services.fault_service import FaultService
 from backend.services.project_service import ProjectService
 from backend.services.schedule_service import ScheduleService
@@ -114,10 +115,19 @@ def main():
         
         # Start Threads
         build_tele_worker.mqtt_sub = mqtt_sub
+        poll_worker.mqtt_sub = mqtt_sub
+        realtime_pub_worker = RealtimePublisherWorker(
+            project_svc=project_svc,
+            cache_db=cache_db,
+            realtime_db=realtime_db,
+            mqtt_sub=mqtt_sub,
+            interval=settings.POLL_INTERVAL
+        )
         poll_worker.start()
         logic_worker.start()
         persist_worker.start()
         build_tele_worker.start()
+        realtime_pub_worker.start()
         schedule_worker.start()
         evn_command_worker.start()
         ze_worker.start()

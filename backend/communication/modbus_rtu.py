@@ -20,24 +20,35 @@ class ModbusRTU:
         parity: str = "N",
         stopbits: int = 1,
         bytesize: int = 8,
-        timeout: float = 1.0,
+        timeout: float = None,
         retries: int = None,
         multi_master: bool = False,
         bus_wait_timeout: float = None,
     ):
         self.port = port
         self.multi_master = multi_master
+
+        # Timeout mỗi lần đọc Modbus: khi multi_master mặc định là 500ms (0.5s)
+        if timeout is not None:
+            self.timeout = timeout
+        elif self.multi_master:
+            self.timeout = 0.5
+        else:
+            self.timeout = 1.0
+
+        # Số lần retry: khi multi_master mặc định là 3 lần
         if retries is not None:
             self.retries = max(retries, 1)
         elif self.multi_master:
-            self.retries = 15
+            self.retries = 3
         else:
             self.retries = 3
 
+        # Thời gian chờ bus rảnh tối đa: mặc định 2.0s
         if bus_wait_timeout is not None:
             self.bus_wait_timeout = bus_wait_timeout
         elif self.multi_master:
-            self.bus_wait_timeout = 6.0
+            self.bus_wait_timeout = 2.0
         else:
             self.bus_wait_timeout = 2.0
             
@@ -52,7 +63,7 @@ class ModbusRTU:
             parity=parity,
             stopbits=stopbits,
             bytesize=bytesize,
-            timeout=timeout,
+            timeout=self.timeout,
         )
 
     def connect(self) -> bool:
@@ -113,9 +124,9 @@ class ModbusRTU:
         if not self.multi_master or not hasattr(self.client, "socket") or not self.client.socket:
             return
 
-        effective_timeout = timeout if timeout is not None else getattr(self, "bus_wait_timeout", 6.0)
+        effective_timeout = timeout if timeout is not None else getattr(self, "bus_wait_timeout", 2.0)
         burst_duration = 0.8     # Được phép xả nhanh liên tục trong 0.8s
-        long_silence_req = 0.5   # Im lặng 0.5s là đủ an toàn để bắt khoảng nghỉ của Hãng (thay vì 1.5s)
+        long_silence_req = 0.3   # Im lặng 0.3s là đủ an toàn để bắt khoảng nghỉ của Hãng (giảm từ 0.5s/1.5s)
         short_silence_req = 0.04 # Giữa các lệnh trong Burst đợi 40ms
 
         burst_start = getattr(self, 'burst_start_time', 0)

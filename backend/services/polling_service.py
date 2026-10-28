@@ -112,7 +112,9 @@ class PollingService:
                 databits = config.databits or 8
                 parity = config.parity or "N"
                 stopbits = config.stopbits or 1
-                timeout = config.timeout or 1.0
+                is_multi_master = bool(getattr(config, 'multi_master', settings.MODBUS_MULTI_MASTER))
+                # Khi chạy Multi-Master: timeout 500ms (0.5s), retry 3 lần, bus_wait_timeout 2.0s
+                timeout = 0.5 if is_multi_master else (config.timeout or 1.0)
                 t = ModbusRTU(
                     port=com_port,
                     baudrate=baudrate,
@@ -120,8 +122,9 @@ class PollingService:
                     parity=parity,
                     stopbits=stopbits,
                     timeout=timeout,
-                    retries=settings.RETRIES,
-                    multi_master=bool(getattr(config, 'multi_master', settings.MODBUS_MULTI_MASTER))
+                    retries=3 if is_multi_master else settings.RETRIES,
+                    multi_master=is_multi_master,
+                    bus_wait_timeout=2.0
                 )
                 self.transports[target_id] = t
                 self.transports[comm_id] = t
