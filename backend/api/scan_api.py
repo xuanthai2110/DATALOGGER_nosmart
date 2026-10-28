@@ -220,7 +220,8 @@ def get_meter_models():
     # Danh sách các meter driver hiện có
     return {
         "Chint": ["DTSU666"],
-        "Acrel": ["DTSD1352"] # Ví dụ
+        "Acrel": ["DTSD1352"],
+        "Goodwe": ["DG_M330"]
     }
 
 @router.post("/meters/start")

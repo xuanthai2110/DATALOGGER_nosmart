@@ -553,12 +553,15 @@
                                         <th>SN</th>
                                         <th>Slave</th>
                                         <th>Loại</th>
+                                        <th>Vị trí</th>
+                                        <th>Chiều CT</th>
+                                        <th>Thời gian tạo</th>
                                         <th>Hành động</th>
                                     </tr>
                                 </thead>
                                 <tbody id="body-settings-meters">
                                     <tr>
-                                        <td colspan="4" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...
+                                        <td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...
                                         </td>
                                     </tr>
                                 </tbody>
@@ -582,6 +585,7 @@
                                 <div class="input-group">
                                     <label>Chọn Driver Meter</label>
                                     <select id="meter-driver-select" onchange="handleMeterDriverChange()">
+                                        <option value="goodwe_dg_m330" data-brand="Goodwe" data-model="DG_M330">Goodwe DG_M330</option>
                                         <option value="chint_dtsu666">Chint DTSU666</option>
                                         <option value="chint_dssu666">Chint DSSU666</option>
                                         <option value="acrel_dtsd1352-c">Acrel DTSD1352-C</option>
@@ -601,6 +605,31 @@
                                         type="text" id="meter-sn" placeholder="Tự động tạo nếu để trống"></div>
                                 <input type="hidden" id="meter-brand" value="Chint">
                                 <input type="hidden" id="meter-model" value="DTSU666">
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Vị trí lắp Meter</label>
+                                    <select id="meter-location">
+                                        <option value="GRID">Lưới (Grid Side)</option>
+                                        <option value="LOAD">Tải (Load Side)</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Chiều biến dòng CT</label>
+                                    <select id="meter-ct-direct">
+                                        <option value="GRID_TO_LOAD">Từ lưới đến tải (Grid &rarr; Load)</option>
+                                        <option value="LOAD_TO_GRID">Từ tải đến lưới (Load &rarr; Grid)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Thời gian tạo (created_at)</label>
+                                    <input type="datetime-local" id="meter-created-at" step="1">
+                                    <small style="opacity: 0.6; font-size: 11px; margin-top: 4px;">Để trống sẽ tự động lấy thời gian hiện tại</small>
+                                </div>
                             </div>
 
                             <div style="display:flex; gap:10px;">
@@ -1796,7 +1825,7 @@
     <script src="/static/js/api.js?v=2.0.0"></script>
     <script src="/static/js/ui.js?v=2.0.0"></script>
     <script src="/static/js/dashboard.js?v=2.0.0"></script>
-    <script src="/static/js/settings.js?v=2.0.0"></script>
+    <script src="/static/js/settings.js?v=2.0.2"></script>
     <script src="/static/js/sync.js?v=2.1.0"></script>
     <script src="/static/js/accounts.js?v=2.0.0"></script>
     <script>

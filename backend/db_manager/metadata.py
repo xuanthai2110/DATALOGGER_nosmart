@@ -1,5 +1,6 @@
 import sqlite3
 import logging
+from datetime import datetime
 from typing import Optional, Dict, List, Any
 from dataclasses import asdict, fields
 from .base_db import BaseDB, to_dataclass
@@ -186,6 +187,8 @@ class MetadataDB(BaseDB):
                 comm_id INTEGER,
                 ct_ratio REAL DEFAULT 1.0,
                 is_active BOOLEAN DEFAULT 1,
+                location TEXT DEFAULT 'GRID',
+                ct_direct TEXT DEFAULT 'GRID_TO_LOAD',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (project_id) REFERENCES projects(id)
             )''')
@@ -207,6 +210,9 @@ class MetadataDB(BaseDB):
             self._ensure_column(conn, "projects", "telemetry_mode", "telemetry_mode TEXT DEFAULT 'Realtime'")
             self._ensure_column(conn, "comm_config", "multi_master", "multi_master INTEGER DEFAULT 0")
             self._ensure_column(conn, "comm_config", "is_master", "is_master INTEGER DEFAULT 1")
+            self._ensure_column(conn, "meters", "location", "location TEXT DEFAULT 'GRID'")
+            self._ensure_column(conn, "meters", "ct_direct", "ct_direct TEXT DEFAULT 'GRID_TO_LOAD'")
+            self._ensure_column(conn, "meters", "created_at", "created_at DATETIME")
             
             # Update existing projects to use account 1 if server_account_id is NULL
             cursor.execute("UPDATE projects SET server_account_id = 1 WHERE server_account_id IS NULL")
@@ -574,6 +580,8 @@ class MetadataDB(BaseDB):
 
     def post_meter(self, data: MeterCreate) -> int:
         data_dict = asdict(data)
+        if not data_dict.get("created_at"):
+            data_dict["created_at"] = datetime.now().isoformat()
         with self._connect() as conn:
             keys = [k for k, v in data_dict.items() if v is not None]
             placeholders = ["?" for _ in keys]

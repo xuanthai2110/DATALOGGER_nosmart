@@ -2,7 +2,7 @@
 backend/drivers/meter_base.py — Base driver cho thiết bị đo lường Meter.
 
 Meter đọc dữ liệu tại điểm đấu nối lưới qua Modbus RTU/TCP.
-Các driver cụ thể (Acrel, Eastron, Schneider...) kế thừa class này
+Các driver cụ thể (Acrel, Eastron, Schneider, Goodwe...) kế thừa class này
 và điền register_map theo datasheet của hãng.
 """
 
@@ -23,7 +23,7 @@ class MeterDriverBase:
         "field_name": {
             "address": <int>,       # Địa chỉ thanh ghi bắt đầu
             "count": <int>,         # Số thanh ghi cần đọc (thường 2 cho float)
-            "type": "float32" | "uint16" | "int16" | "uint32" | "int32",
+            "type": "float32" | "uint16" | "int16" | "uint32" | "int32" | "uint64" | "int64",
             "scale": <float>,       # Hệ số nhân (mặc định 1.0)
             "unit": <str>,          # Đơn vị (kW, kVAr, V, A, Hz...)
         }
@@ -113,24 +113,33 @@ class MeterDriverBase:
     def _decode_value(self, registers, reg_type: str, scale: float = 1.0) -> Optional[float]:
         """Decode giá trị từ registers theo kiểu dữ liệu."""
         try:
-            if reg_type == "float32" and len(registers) >= 2:
+            rt = reg_type.lower()
+            if rt == "float32" and len(registers) >= 2:
                 raw = struct.pack(">HH", registers[0], registers[1])
                 value = struct.unpack(">f", raw)[0]
                 return round(value * scale, 4)
-            elif reg_type == "uint16" and len(registers) >= 1:
+            elif rt in ("uint16", "u16") and len(registers) >= 1:
                 return round(registers[0] * scale, 4)
-            elif reg_type == "int16" and len(registers) >= 1:
+            elif rt in ("int16", "s16") and len(registers) >= 1:
                 val = registers[0]
                 if val >= 0x8000:
                     val -= 0x10000
                 return round(val * scale, 4)
-            elif reg_type == "uint32" and len(registers) >= 2:
+            elif rt in ("uint32", "u32") and len(registers) >= 2:
                 val = (registers[0] << 16) | registers[1]
                 return round(val * scale, 4)
-            elif reg_type == "int32" and len(registers) >= 2:
+            elif rt in ("int32", "s32") and len(registers) >= 2:
                 val = (registers[0] << 16) | registers[1]
                 if val >= 0x80000000:
                     val -= 0x100000000
+                return round(val * scale, 4)
+            elif rt in ("uint64", "u64") and len(registers) >= 4:
+                val = (registers[0] << 48) | (registers[1] << 32) | (registers[2] << 16) | registers[3]
+                return round(val * scale, 4)
+            elif rt in ("int64", "s64") and len(registers) >= 4:
+                val = (registers[0] << 48) | (registers[1] << 32) | (registers[2] << 16) | registers[3]
+                if val >= 0x8000000000000000:
+                    val -= 0x10000000000000000
                 return round(val * scale, 4)
         except Exception as e:
             logger.warning(f"[MeterDriver] Decode error: {e}")

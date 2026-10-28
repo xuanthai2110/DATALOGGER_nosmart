@@ -62,7 +62,7 @@ let meterScanSelections = {};
 
 let availableModels = { "Sungrow": [], "Huawei": [] };
 
-let availableMeterModels = { "Chint": ["DTSU666"], "Acrel": ["DTSD1352"] };
+let availableMeterModels = { "Chint": ["DTSU666"], "Acrel": ["DTSD1352"], "Goodwe": ["DG_M330"] };
 
 
 
@@ -242,7 +242,7 @@ function renderInvertersByProject() {
 
     if (!projId) {
 
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td></tr>';
 
         return;
 
@@ -1902,7 +1902,7 @@ async function renderMetersByProject() {
 
     if (!projId) {
 
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td></tr>';
 
         document.getElementById('form-meter').classList.add('hidden');
 
@@ -1920,7 +1920,7 @@ async function renderMetersByProject() {
 
     if (settingsMeters.length === 0) {
 
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; opacity:0.5;">Dự án này chưa có Meter nào.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Dự án này chưa có Meter nào.</td></tr>';
 
     } else {
 
@@ -1928,11 +1928,17 @@ async function renderMetersByProject() {
 
             <tr>
 
-                <td>${m.serial_number || 'N/A'}</td>
+                <td><strong>${m.serial_number || 'N/A'}</strong></td>
 
                 <td>${m.slave_id}</td>
 
                 <td>${m.brand} ${m.model}</td>
+
+                <td><span style="padding: 2px 8px; border-radius: 4px; font-size: 11px; background: rgba(59, 130, 246, 0.15); color: #3b82f6;">${m.location === 'LOAD' ? 'Tải (Load)' : 'Lưới (Grid)'}</span></td>
+
+                <td><span style="font-size: 12px;">${m.ct_direct === 'LOAD_TO_GRID' ? 'Tải &rarr; Lưới' : 'Lưới &rarr; Tải'}</span></td>
+
+                <td style="font-size: 11px; opacity: 0.75;">${m.created_at ? new Date(m.created_at).toLocaleString('vi-VN') : '--'}</td>
 
                 <td class="action-btns">
 
@@ -1968,7 +1974,11 @@ function handleMeterDriverChange() {
 
     let brand = "Chint", model = "DTSU666";
 
-    if (selectedDriver === "chint_dtsu666") {
+    if (selectedDriver === "goodwe_dg_m330") {
+
+        brand = "Goodwe"; model = "DG_M330";
+
+    } else if (selectedDriver === "chint_dtsu666") {
 
         brand = "Chint"; model = "DTSU666";
 
@@ -2048,9 +2058,33 @@ async function saveMeter() {
 
         slave_id: slaveId,
 
-        brand: document.getElementById('meter-brand').value,
+        brand: (function() {
+            const sel = document.getElementById('meter-driver-select');
+            const opt = sel ? sel.options[sel.selectedIndex] : null;
+            if (opt && opt.dataset.brand) return opt.dataset.brand;
+            if (sel && sel.value === "goodwe_dg_m330") return "Goodwe";
+            return document.getElementById('meter-brand').value || "Goodwe";
+        })(),
 
-        model: document.getElementById('meter-model').value
+        model: (function() {
+            const sel = document.getElementById('meter-driver-select');
+            const opt = sel ? sel.options[sel.selectedIndex] : null;
+            if (opt && opt.dataset.model) return opt.dataset.model;
+            if (sel && sel.value === "goodwe_dg_m330") return "DG_M330";
+            return document.getElementById('meter-model').value || "DG_M330";
+        })(),
+
+        location: document.getElementById('meter-location').value || 'GRID',
+
+        ct_direct: document.getElementById('meter-ct-direct').value || 'GRID_TO_LOAD',
+
+        created_at: (function() {
+            const rawVal = document.getElementById('meter-created-at').value;
+            if (rawVal) {
+                try { return new Date(rawVal).toISOString(); } catch(e) { return rawVal; }
+            }
+            return id ? undefined : new Date().toISOString();
+        })()
 
     };
 
@@ -2148,7 +2182,11 @@ function editMeter(m) {
 
     let driverVal = "chint_dtsu666";
 
-    if (brandLower.includes("chint") && modelLower.includes("dtsu666")) {
+    if (brandLower.includes("goodwe") && (modelLower.includes("dg_m330") || modelLower.includes("m330"))) {
+
+        driverVal = "goodwe_dg_m330";
+
+    } else if (brandLower.includes("chint") && modelLower.includes("dtsu666")) {
 
         driverVal = "chint_dtsu666";
 
@@ -2184,6 +2222,23 @@ function editMeter(m) {
 
     document.getElementById('meter-driver-select').value = driverVal;
 
+    document.getElementById('meter-location').value = m.location || 'GRID';
+
+    document.getElementById('meter-ct-direct').value = m.ct_direct || 'GRID_TO_LOAD';
+
+    if (m.created_at) {
+        try {
+            const d = new Date(m.created_at);
+            const pad = (n) => String(n).padStart(2, '0');
+            const localIso = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            document.getElementById('meter-created-at').value = localIso;
+        } catch(e) {
+            document.getElementById('meter-created-at').value = '';
+        }
+    } else {
+        document.getElementById('meter-created-at').value = '';
+    }
+
     
 
     document.getElementById('form-meter-title').innerText = "Chỉnh sửa Meter";
@@ -2205,6 +2260,12 @@ function resetMeterForm() {
     document.getElementById('meter-driver-select').value = "chint_dtsu666";
 
     handleMeterDriverChange();
+
+    document.getElementById('meter-location').value = 'GRID';
+
+    document.getElementById('meter-ct-direct').value = 'GRID_TO_LOAD';
+
+    document.getElementById('meter-created-at').value = '';
 
     document.getElementById('form-meter-title').innerText = "Thêm Meter Mới";
 
@@ -2286,7 +2347,11 @@ async function startMeterScan() {
 
     let brand = "", model = "";
 
-    if (selectedDriverTemplate === "chint_dtsu666") {
+    if (selectedDriverTemplate === "goodwe_dg_m330") {
+
+        brand = "Goodwe"; model = "DG_M330";
+
+    } else if (selectedDriverTemplate === "chint_dtsu666") {
 
         brand = "Chint"; model = "DTSU666";
 
