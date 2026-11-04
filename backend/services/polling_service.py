@@ -12,6 +12,7 @@ from backend.communication.modbus_tcp import ModbusTCP
 from backend.communication.modbus_rtu import ModbusRTU
 from backend.services.normalization_service import NormalizationService
 from backend.services.fault_service import FaultService
+from backend.services.grid_load_service import GridLoadService
 from backend.services.string_monitoring_service import StringMonitoringService
 from backend.models.polling import ProjectPollBatch
 from backend.db_manager import CacheDB, RealtimeDB
@@ -27,6 +28,7 @@ class PollingService:
         self.normalization = NormalizationService()
         self.fault_service = FaultService()
         self.string_monitor = StringMonitoringService(cache_db)
+        self.grid_load_service = GridLoadService(cache_db, project_svc.metadata_db if hasattr(project_svc, 'metadata_db') else None)
         self.transports = {}
         self._transport_lock = threading.Lock()
         
@@ -476,6 +478,13 @@ class PollingService:
 
             except Exception as e:
                 logger.error(f"Error polling meter {m.id}: {e}")
+
+        # Sau khi đọc meter xong, tính toán chuẩn hóa Grid & Load cập nhật Cache
+        if meters and hasattr(self, 'grid_load_service') and self.grid_load_service:
+            try:
+                self.grid_load_service.process_project(project_id)
+            except Exception as e:
+                logger.error(f"[PollingService] Error calculating grid/load for project {project_id}: {e}")
 
     def scan_meters(
         self, 

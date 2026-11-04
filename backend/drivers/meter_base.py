@@ -195,7 +195,7 @@ class MeterDriverBase:
                         "[MeterDriver] Read error field=%s addr=%s slave=%s: %s",
                         field_name, reg_info["address"], self.slave_id, response,
                     )
-                    result[field_name] = 0.0
+                    result[field_name] = None
                     error_count += 1
                     continue
 
@@ -204,11 +204,11 @@ class MeterDriverBase:
                     reg_info.get("type", "float32"),
                     reg_info.get("scale", 1.0),
                 )
-                result[field_name] = value if value is not None else 0.0
+                result[field_name] = value
 
             except Exception as e:
                 logger.warning("[MeterDriver] Exception reading %s: %s", field_name, e)
-                result[field_name] = 0.0
+                result[field_name] = None
                 error_count += 1
 
         if error_count == len(self.register_map):
@@ -219,46 +219,51 @@ class MeterDriverBase:
         result = self._compute_virtual_fields(result)
         return result
 
-    def _compute_virtual_fields(self, data: Dict[str, float]) -> Dict[str, float]:
-        """Tính toán bù các giá trị thiếu dựa trên các giá trị đã có."""
-        
+    def _compute_virtual_fields(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Tính toán bù các giá trị thiếu dựa trên các giá trị đã có. Giữ None nếu không có dữ liệu."""
+
         # --- 1. Tính toán Total nếu có các pha A, B, C ---
         for prefix in ['p', 'q', 's']:
             total_key = f"{prefix}_total"
-            if data.get(total_key, 0.0) == 0.0:
-                data[total_key] = round(data.get(f"{prefix}_a", 0.0) + 
-                                       data.get(f"{prefix}_b", 0.0) + 
-                                       data.get(f"{prefix}_c", 0.0), 4)
+            if data.get(total_key) is None:
+                valid_phases = [data.get(f"{prefix}_{ph}") for ph in ['a', 'b', 'c'] if data.get(f"{prefix}_{ph}") is not None]
+                if valid_phases:
+                    data[total_key] = round(sum(valid_phases), 4)
 
         # --- 2. Tính toán S nếu có P và Q ---
         for suffix in ['total', 'a', 'b', 'c']:
             s_key = f"s_{suffix}"
-            if data.get(s_key, 0.0) == 0.0:
-                p = data.get(f"p_{suffix}", 0.0)
-                q = data.get(f"q_{suffix}", 0.0)
-                if p != 0 or q != 0:
-                    data[s_key] = round(math.sqrt(p**2 + q**2), 4)
+            if data.get(s_key) is None:
+                p = data.get(f"p_{suffix}")
+                q = data.get(f"q_{suffix}")
+                if p is not None or q is not None:
+                    p_val = p or 0.0
+                    q_val = q or 0.0
+                    if p_val != 0 or q_val != 0:
+                        data[s_key] = round(math.sqrt(p_val**2 + q_val**2), 4)
 
         # --- 3. Tính toán PF nếu có P và S ---
         for suffix in ['total', 'a', 'b', 'c']:
             pf_key = "pf" if suffix == 'total' else f"pf_{suffix}"
-            if data.get(pf_key, 0.0) == 0.0:
-                p = abs(data.get(f"p_{suffix}", 0.0))
-                s = data.get(f"s_{suffix}", 0.0)
-                if s > 0:
-                    data[pf_key] = round(p / s, 4)
+            if data.get(pf_key) is None:
+                p = data.get(f"p_{suffix}")
+                s = data.get(f"s_{suffix}")
+                if p is not None and s is not None and s > 0:
+                    data[pf_key] = round(abs(p) / s, 4)
 
         # --- 4. Tính toán Averages ---
-        if data.get("v_phase_avg", 0.0) == 0.0:
-            v_sum = data.get("v_a", 0.0) + data.get("v_b", 0.0) + data.get("v_c", 0.0)
-            if v_sum > 0: data["v_phase_avg"] = round(v_sum / 3.0, 2)
+        if data.get("v_phase_avg") is None:
+            valid_v = [data.get(k) for k in ["v_a", "v_b", "v_c"] if data.get(k) is not None]
+            if valid_v:
+                data["v_phase_avg"] = round(sum(valid_v) / len(valid_v), 2)
             
-        if data.get("i_avg", 0.0) == 0.0:
-            i_sum = data.get("i_a", 0.0) + data.get("i_b", 0.0) + data.get("i_c", 0.0)
-            if i_sum > 0: data["i_avg"] = round(i_sum / 3.0, 4)
+        if data.get("i_avg") is None:
+            valid_i = [data.get(k) for k in ["i_a", "i_b", "i_c"] if data.get(k) is not None]
+            if valid_i:
+                data["i_avg"] = round(sum(valid_i) / len(valid_i), 4)
 
-        # --- 5. Chuyển đổi V pha sang V dây (ước lượng nếu thiếu hoàn toàn V dây) ---
-        if data.get("v_ab", 0.0) == 0.0 and data.get("v_a", 0.0) > 0:
+        # --- 5. Chuyển đổi V pha sang V dây (nếu có đủ 3 pha nhưng thiếu V dây) ---
+        if data.get("v_ab") is None and data.get("v_a") is not None and data.get("v_b") is not None and data.get("v_c") is not None:
             sqrt3 = math.sqrt(3)
             data["v_ab"] = round(data["v_a"] * sqrt3, 2)
             data["v_bc"] = round(data["v_b"] * sqrt3, 2)

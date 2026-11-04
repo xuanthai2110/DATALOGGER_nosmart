@@ -984,6 +984,20 @@
                                 <option value="Offline">Offline (Chỉ xem local, không gửi server/MQTT)</option>
                             </select>
                         </div>
+                        <div class="input-group">
+                            <label>Phiên bản Telemetry</label>
+                            <select id="mode-telemetry-version-select">
+                                <option value="v1">Telemetry V1 (Inverter cơ bản)</option>
+                                <option value="v2">Telemetry V2 (Đầy đủ: Inverter + Grid + Load + Battery)</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label>Khung thời gian gửi dữ liệu</label>
+                            <select id="mode-telemetry-schedule-select">
+                                <option value="solar_only">Theo bức xạ mặt trời (Dừng khi P_dc = 0)</option>
+                                <option value="always_247">Liên tục 24/24 (Cả ngày & đêm)</option>
+                            </select>
+                        </div>
                     </div>
                     <div class="button-bar" style="margin-top: 16px; justify-content: flex-start;">
                         <button class="btn btn-primary" onclick="savePlantMode()"><i class="fas fa-save"></i> Lưu Chế

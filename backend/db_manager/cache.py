@@ -8,7 +8,37 @@ class CacheDB(BaseDB):
     """Quản lý dữ liệu thay đổi nhanh (RAM-based), hỗ trợ lưu đệm trượt ngắn hạn 5 phút."""
     
     def __init__(self, db_path: str):
-        import threading
+        import threading, os, sqlite3, logging, gc
+        # Kiểm tra và dọn dẹp file hỏng trước khi khởi tạo kết nối
+        if os.path.exists(db_path):
+            is_corrupt = False
+            conn = None
+            try:
+                conn = sqlite3.connect(db_path)
+                res = conn.execute("PRAGMA quick_check;").fetchone()
+                if res and res[0] != "ok":
+                    is_corrupt = True
+            except Exception:
+                is_corrupt = True
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                del conn
+                gc.collect()
+
+            if is_corrupt:
+                logging.getLogger(__name__).error(f"[CacheDB] Detected corrupted cache at {db_path}. Resetting fresh RAM cache...")
+                for ext in ["", "-wal", "-shm", "-journal"]:
+                    p = f"{db_path}{ext}"
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except Exception:
+                            pass
+
         super().__init__(db_path)
         self.batch_lock = threading.RLock()
     
@@ -30,6 +60,20 @@ class CacheDB(BaseDB):
                 conn.execute("DROP TABLE IF EXISTS string_cache;")
                 conn.execute("DROP TABLE IF EXISTS error_cache;")
                 conn.execute("DROP TABLE IF EXISTS meter_cache;")
+
+            # Kiểm tra và tự động nâng cấp schema các bảng cache mới nếu là bảng cũ
+            grid_cols = {row[1] for row in conn.execute("PRAGMA table_info(grid_cache)").fetchall()}
+            if grid_cols and "e_import_daily" not in grid_cols:
+                conn.execute("DROP TABLE IF EXISTS grid_cache;")
+
+            load_cols = {row[1] for row in conn.execute("PRAGMA table_info(load_cache)").fetchall()}
+            if load_cols and "id" not in load_cols:
+                conn.execute("DROP TABLE IF EXISTS load_cache;")
+
+            batt_cols = {row[1] for row in conn.execute("PRAGMA table_info(battery_cache)").fetchall()}
+            if batt_cols and "id" not in batt_cols:
+                conn.execute("DROP TABLE IF EXISTS battery_cache;")
+
 
             # 1. AC Cache (Hỗ trợ lưu nhiều bản ghi trong 5 phút)
             conn.execute("""
@@ -122,6 +166,89 @@ class CacheDB(BaseDB):
                 last_updated TEXT
             );
             """)
+            # 7. Grid Cache (Chuẩn hóa cho Lưới điện theo project)
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS grid_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                e_import_daily REAL,
+                e_export_daily REAL,
+                e_import_total REAL,
+                e_export_total REAL,
+                u_a REAL, u_b REAL, u_c REAL,
+                i_a REAL, i_b REAL, i_c REAL,
+                p_a REAL, p_b REAL, p_c REAL,
+                p_grid_total REAL,
+                p_ac_grid_total REAL,
+                q_grid_total REAL,
+                s_grid_total REAL,
+                pf REAL,
+                f REAL,
+                updated_at TEXT
+            );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_grid_proj_time ON grid_cache (project_id, updated_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_grid_time ON grid_cache (updated_at);")
+
+            # 8. Load Cache (Chuẩn hóa cho Phụ tải theo project)
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS load_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                e_daily REAL,
+                e_total REAL,
+                p_load REAL,
+                e_backup_daily REAL,
+                e_backup_total REAL,
+                u_backup_a REAL, u_backup_b REAL, u_backup_c REAL,
+                i_backup_a REAL, i_backup_b REAL, i_backup_c REAL,
+                p_backup_a REAL, p_backup_b REAL, p_backup_c REAL,
+                s_backup_load REAL,
+                e_smart_daily REAL,
+                e_smart_total REAL,
+                u_smart_a REAL, u_smart_b REAL, u_smart_c REAL,
+                i_smart_a REAL, i_smart_b REAL, i_smart_c REAL,
+                p_smart_a REAL, p_smart_b REAL, p_smart_c REAL,
+                s_smart_load REAL,
+                updated_at TEXT
+            );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_load_proj_time ON load_cache (project_id, updated_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_load_time ON load_cache (updated_at);")
+
+            # 9. Battery Cache (Chuẩn hóa cho Pin lưu trữ theo serial_number & project)
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS battery_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                serial_number TEXT,
+                project_id INTEGER,
+                cycle_count REAL,
+                e_charge_daily REAL,
+                e_discharge_daily REAL,
+                e_charge_total REAL,
+                e_discharge_total REAL,
+                inv_batt_u REAL,
+                inv_batt_i REAL,
+                inv_batt_p REAL,
+                bms_batt_u REAL,
+                bms_batt_i REAL,
+                bms_batt_p REAL,
+                bms_batt_soc REAL,
+                bms_batt_soh REAL,
+                bms_max_charge_i REAL,
+                bms_max_discharge_i REAL,
+                bms_discharge_volt_limit REAL,
+                bms_state TEXT,
+                bms_min_cell_volt REAL,
+                bms_max_cell_volt REAL,
+                bms_min_cell_temp REAL,
+                bms_max_cell_temp REAL,
+                updated_at TEXT
+            );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_batt_proj_time ON battery_cache (project_id, updated_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_batt_time ON battery_cache (updated_at);")
+
 
     # =========================================================
     # INVERTER AC CACHE
@@ -163,7 +290,7 @@ class CacheDB(BaseDB):
                 inverter_id, project_id, data.get("ir"), data.get("temp_c"), data.get("p_inv_w"), data.get("q_inv_var"),
                 data.get("v_a"), data.get("v_b"), data.get("v_c"), data.get("i_a"), data.get("i_b"), data.get("i_c"),
                 data.get("pf"), data.get("grid_hz"), data.get("e_daily"), data.get("e_total"),
-                delta_e or 0.0, e_monthly or 0.0, data.get("p_dc_w"), now_str
+                delta_e, e_monthly, data.get("p_dc_w"), now_str
             ))
 
     def update_ac_processed(self, inverter_id: int, e_monthly: float, delta_e: float):
@@ -475,15 +602,22 @@ class CacheDB(BaseDB):
     # PURGE OLD CACHE
     # =========================================================
     def purge_old_cache(self, max_age_seconds: float = 300.0):
-        """Xóa các bản ghi cache cũ hơn max_age_seconds để giải phóng bộ nhớ RAM."""
+        """Xóa các bản ghi cache cũ hơn max_age_seconds để giải phóng bộ nhớ RAM.
+        Cô lập từng bảng để tránh trường hợp 1 bảng lỗi làm chặn các bảng khác."""
         cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat()
+        tables = [
+            "inverter_ac_cache", "mppt_cache", "string_cache", "error_cache",
+            "meter_cache", "grid_cache", "load_cache", "battery_cache"
+        ]
         with self.batch_lock:
             with self._connect() as conn:
-                conn.execute("DELETE FROM inverter_ac_cache WHERE updated_at < ?", (cutoff,))
-                conn.execute("DELETE FROM mppt_cache WHERE updated_at < ?", (cutoff,))
-                conn.execute("DELETE FROM string_cache WHERE updated_at < ?", (cutoff,))
-                conn.execute("DELETE FROM error_cache WHERE updated_at < ?", (cutoff,))
-                conn.execute("DELETE FROM meter_cache WHERE updated_at < ?", (cutoff,))
+                for tbl in tables:
+                    try:
+                        conn.execute(f"DELETE FROM {tbl} WHERE updated_at < ?", (cutoff,))
+                    except Exception as e:
+                        # Log cảnh báo nhưng không để crash luồng dọn dẹp các bảng còn lại
+                        import logging
+                        logging.getLogger(__name__).warning(f"[CacheDB] Error purging table {tbl}: {e}")
 
     # =========================================================
     # BATCH COMMIT
@@ -546,3 +680,184 @@ class CacheDB(BaseDB):
             res = dict(row)
             res["enabled"] = bool(res["enabled"])
             return res
+
+    # =========================================================
+    # GRID CACHE
+    # =========================================================
+    def get_grid_cache(self, project_id: int, max_age_seconds: Optional[float] = 300.0) -> Optional[dict]:
+        """Lấy bản ghi Grid chuẩn hóa mới nhất theo project."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                row = conn.execute("""
+                    SELECT * FROM grid_cache
+                    WHERE project_id = ? AND (? = '' OR updated_at >= ?)
+                    ORDER BY updated_at DESC LIMIT 1
+                """, (project_id, cutoff, cutoff)).fetchone()
+                return dict(row) if row else None
+
+    def get_all_grid_cache(self, max_age_seconds: Optional[float] = 300.0) -> List[dict]:
+        """Lấy bản ghi Grid mới nhất của tất cả project."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                query = """
+                WITH ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY updated_at DESC) as rn
+                    FROM grid_cache
+                    WHERE (? = '' OR updated_at >= ?)
+                )
+                SELECT * FROM ranked WHERE rn = 1
+                """
+                rows = conn.execute(query, (cutoff, cutoff)).fetchall()
+                return [dict(r) for r in rows]
+
+    def upsert_grid_cache(self, project_id: int, data: dict):
+        """Thêm bản ghi Grid chuẩn hóa mới vào CacheDB."""
+        now_str = datetime.now().isoformat()
+        with self.batch_lock:
+            with self._connect() as conn:
+                conn.execute("""
+                    INSERT INTO grid_cache (
+                        project_id, e_import_daily, e_export_daily, e_import_total, e_export_total,
+                        u_a, u_b, u_c, i_a, i_b, i_c, p_a, p_b, p_c,
+                        p_grid_total, p_ac_grid_total, q_grid_total, s_grid_total, pf, f, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    project_id,
+                    data.get("e_import_daily"), data.get("e_export_daily"),
+                    data.get("e_import_total"), data.get("e_export_total"),
+                    data.get("u_a"), data.get("u_b"), data.get("u_c"),
+                    data.get("i_a"), data.get("i_b"), data.get("i_c"),
+                    data.get("p_a"), data.get("p_b"), data.get("p_c"),
+                    data.get("p_grid_total"), data.get("p_ac_grid_total"),
+                    data.get("q_grid_total"), data.get("s_grid_total"),
+                    data.get("pf"), data.get("f"),
+                    data.get("updated_at") or now_str
+                ))
+
+    # =========================================================
+    # LOAD CACHE
+    # =========================================================
+    def get_load_cache(self, project_id: int, max_age_seconds: Optional[float] = 300.0) -> Optional[dict]:
+        """Lấy bản ghi Load chuẩn hóa mới nhất theo project."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                row = conn.execute("""
+                    SELECT * FROM load_cache
+                    WHERE project_id = ? AND (? = '' OR updated_at >= ?)
+                    ORDER BY updated_at DESC LIMIT 1
+                """, (project_id, cutoff, cutoff)).fetchone()
+                return dict(row) if row else None
+
+    def get_all_load_cache(self, max_age_seconds: Optional[float] = 300.0) -> List[dict]:
+        """Lấy bản ghi Load mới nhất của tất cả project."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                query = """
+                WITH ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY updated_at DESC) as rn
+                    FROM load_cache
+                    WHERE (? = '' OR updated_at >= ?)
+                )
+                SELECT * FROM ranked WHERE rn = 1
+                """
+                rows = conn.execute(query, (cutoff, cutoff)).fetchall()
+                return [dict(r) for r in rows]
+
+    def upsert_load_cache(self, project_id: int, data: dict):
+        """Thêm bản ghi Load chuẩn hóa mới vào CacheDB."""
+        now_str = datetime.now().isoformat()
+        with self.batch_lock:
+            with self._connect() as conn:
+                conn.execute("""
+                    INSERT INTO load_cache (
+                        project_id, e_daily, e_total, p_load, e_backup_daily, e_backup_total,
+                        u_backup_a, u_backup_b, u_backup_c, i_backup_a, i_backup_b, i_backup_c,
+                        p_backup_a, p_backup_b, p_backup_c, s_backup_load,
+                        e_smart_daily, e_smart_total, u_smart_a, u_smart_b, u_smart_c,
+                        i_smart_a, i_smart_b, i_smart_c, p_smart_a, p_smart_b, p_smart_c,
+                        s_smart_load, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    project_id,
+                    data.get("e_daily"), data.get("e_total"), data.get("p_load"),
+                    data.get("e_backup_daily"), data.get("e_backup_total"),
+                    data.get("u_backup_a"), data.get("u_backup_b"), data.get("u_backup_c"),
+                    data.get("i_backup_a"), data.get("i_backup_b"), data.get("i_backup_c"),
+                    data.get("p_backup_a"), data.get("p_backup_b"), data.get("p_backup_c"),
+                    data.get("s_backup_load"),
+                    data.get("e_smart_daily"), data.get("e_smart_total"),
+                    data.get("u_smart_a"), data.get("u_smart_b"), data.get("u_smart_c"),
+                    data.get("i_smart_a"), data.get("i_smart_b"), data.get("i_smart_c"),
+                    data.get("p_smart_a"), data.get("p_smart_b"), data.get("p_smart_c"),
+                    data.get("s_smart_load"),
+                    data.get("updated_at") or now_str
+                ))
+
+    # =========================================================
+    # BATTERY CACHE
+    # =========================================================
+    def get_battery_cache_by_project(self, project_id: int, max_age_seconds: Optional[float] = 300.0) -> List[dict]:
+        """Lấy danh sách các pack/cell battery mới nhất thuộc project."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                query = """
+                WITH ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY serial_number ORDER BY updated_at DESC) as rn
+                    FROM battery_cache
+                    WHERE project_id = ? AND (? = '' OR updated_at >= ?)
+                )
+                SELECT * FROM ranked WHERE rn = 1
+                """
+                rows = conn.execute(query, (project_id, cutoff, cutoff)).fetchall()
+                return [dict(r) for r in rows]
+
+    def get_all_battery_cache(self, max_age_seconds: Optional[float] = 300.0) -> List[dict]:
+        """Lấy tất cả battery mới nhất trong CacheDB."""
+        cutoff = (datetime.now() - timedelta(seconds=max_age_seconds)).isoformat() if max_age_seconds is not None else ""
+        with self.batch_lock:
+            with self._connect() as conn:
+                query = """
+                WITH ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY serial_number ORDER BY updated_at DESC) as rn
+                    FROM battery_cache
+                    WHERE (? = '' OR updated_at >= ?)
+                )
+                SELECT * FROM ranked WHERE rn = 1
+                """
+                rows = conn.execute(query, (cutoff, cutoff)).fetchall()
+                return [dict(r) for r in rows]
+
+    def upsert_battery_cache(self, serial_number: str, project_id: int, data: dict):
+        """Thêm bản ghi Battery mới vào CacheDB."""
+        now_str = datetime.now().isoformat()
+        with self.batch_lock:
+            with self._connect() as conn:
+                conn.execute("""
+                    INSERT INTO battery_cache (
+                        serial_number, project_id, cycle_count, e_charge_daily, e_discharge_daily,
+                        e_charge_total, e_discharge_total, inv_batt_u, inv_batt_i, inv_batt_p,
+                        bms_batt_u, bms_batt_i, bms_batt_p, bms_batt_soc, bms_batt_soh,
+                        bms_max_charge_i, bms_max_discharge_i, bms_discharge_volt_limit,
+                        bms_state, bms_min_cell_volt, bms_max_cell_volt, bms_min_cell_temp,
+                        bms_max_cell_temp, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    serial_number, project_id,
+                    data.get("cycle_count"),
+                    data.get("e_charge_daily"), data.get("e_discharge_daily"),
+                    data.get("e_charge_total"), data.get("e_discharge_total"),
+                    data.get("inv_batt_u"), data.get("inv_batt_i"), data.get("inv_batt_p"),
+                    data.get("bms_batt_u"), data.get("bms_batt_i"), data.get("bms_batt_p"),
+                    data.get("bms_batt_soc"), data.get("bms_batt_soh"),
+                    data.get("bms_max_charge_i"), data.get("bms_max_discharge_i"),
+                    data.get("bms_discharge_volt_limit"),
+                    data.get("bms_state"),
+                    data.get("bms_min_cell_volt"), data.get("bms_max_cell_volt"),
+                    data.get("bms_min_cell_temp"), data.get("bms_max_cell_temp"),
+                    data.get("updated_at") or now_str
+                ))

@@ -85,8 +85,10 @@ class RealtimePublisherWorker(threading.Thread):
             if not active_invs:
                 continue
 
+            tel_version = getattr(project, "telemetry_version", "v1") or "v1"
             payload_list = self.telemetry.build_payload_from_cache(
-                project.id, server_id, active_invs, self.cache_db
+                project.id, server_id, active_invs, self.cache_db,
+                telemetry_version=tel_version
             )
             if not payload_list:
                 continue

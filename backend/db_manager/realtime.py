@@ -9,7 +9,10 @@ from backend.models.realtime import (
     InverterACRealtimeCreate, InverterACRealtimeResponse,
     InverterErrorCreate, InverterErrorResponse,
     mpptRealtimeCreate, mpptRealtimeResponse,
-    stringRealtimeCreate, stringRealtimeResponse
+    stringRealtimeCreate, stringRealtimeResponse,
+    GridRealtimeCreate, GridRealtimeResponse,
+    LoadRealtimeCreate, LoadRealtimeResponse,
+    BatteryRealtimeCreate, BatteryRealtimeResponse
 )
 from backend.models.schedule import (
     ControlScheduleCreate, ControlScheduleUpdate, ControlScheduleResponse
@@ -74,6 +77,69 @@ class RealtimeDB(BaseDB):
             # MPPT & String Realtime tables
             cursor.execute("CREATE TABLE IF NOT EXISTS mppt_realtime (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, inverter_id INTEGER, mppt_index INTEGER, string_on_mppt INTEGER, V_mppt REAL, I_mppt REAL, P_mppt REAL, Max_I REAL, Max_V REAL, Max_P REAL, created_at TEXT);")
             cursor.execute("CREATE TABLE IF NOT EXISTS string_realtime (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, inverter_id INTEGER, mppt_id INTEGER, string_id INTEGER, I_string REAL, max_I REAL, created_at TEXT);")
+                        # Migration / Auto-upgrade cho grid_realtime và load_realtime nếu dùng schema cũ
+            grid_cols = {row[1] for row in cursor.execute("PRAGMA table_info(grid_realtime)").fetchall()}
+            if grid_cols and "e_import_daily" not in grid_cols:
+                cursor.execute("DROP TABLE IF EXISTS grid_realtime;")
+
+            load_cols = {row[1] for row in cursor.execute("PRAGMA table_info(load_realtime)").fetchall()}
+            if load_cols and "e_smart_daily" not in load_cols:
+                cursor.execute("DROP TABLE IF EXISTS load_realtime;")
+
+            # Grid, Load, Battery Realtime tables
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS grid_realtime (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                e_import_daily REAL, e_export_daily REAL,
+                e_import_total REAL, e_export_total REAL,
+                u_a REAL, u_b REAL, u_c REAL,
+                i_a REAL, i_b REAL, i_c REAL,
+                p_a REAL, p_b REAL, p_c REAL,
+                p_grid_total REAL, p_ac_grid_total REAL,
+                q_grid_total REAL, s_grid_total REAL,
+                pf REAL, f REAL,
+                created_at TEXT
+            );
+            """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS load_realtime (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                e_daily REAL, e_total REAL, p_load REAL,
+                e_backup_daily REAL, e_backup_total REAL,
+                u_backup_a REAL, u_backup_b REAL, u_backup_c REAL,
+                i_backup_a REAL, i_backup_b REAL, i_backup_c REAL,
+                p_backup_a REAL, p_backup_b REAL, p_backup_c REAL,
+                s_backup_load REAL,
+                e_smart_daily REAL, e_smart_total REAL,
+                u_smart_a REAL, u_smart_b REAL, u_smart_c REAL,
+                i_smart_a REAL, i_smart_b REAL, i_smart_c REAL,
+                p_smart_a REAL, p_smart_b REAL, p_smart_c REAL,
+                s_smart_load REAL,
+                created_at TEXT
+            );
+            """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS battery_realtime (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                serial_number TEXT,
+                cycle_count REAL,
+                e_charge_daily REAL, e_discharge_daily REAL,
+                e_charge_total REAL, e_discharge_total REAL,
+                inv_batt_u REAL, inv_batt_i REAL, inv_batt_p REAL,
+                bms_batt_u REAL, bms_batt_i REAL, bms_batt_p REAL,
+                bms_batt_soc REAL, bms_batt_soh REAL,
+                bms_max_charge_i REAL, bms_max_discharge_i REAL,
+                bms_discharge_volt_limit REAL,
+                bms_state TEXT,
+                bms_min_cell_volt REAL, bms_max_cell_volt REAL,
+                bms_min_cell_temp REAL, bms_max_cell_temp REAL,
+                created_at TEXT
+            );
+            """)
+
 
             # Control Schedules
             cursor.execute("""
@@ -539,3 +605,162 @@ class RealtimeDB(BaseDB):
             """, (project_id, f"{yesterday}%")).fetchall()
             return {r["inverter_id"]: float(r["E_daily"]) if r["E_daily"] is not None else 0.0 for r in rows}
 
+
+    # --- Grid Realtime ---
+    def post_grid_realtime(self, data: GridRealtimeCreate) -> int:
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO grid_realtime (
+                    project_id, e_import_daily, e_export_daily, e_import_total, e_export_total,
+                    u_a, u_b, u_c, i_a, i_b, i_c, p_a, p_b, p_c,
+                    p_grid_total, p_ac_grid_total, q_grid_total, s_grid_total, pf, f, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                data.project_id, data.e_import_daily, data.e_export_daily, data.e_import_total, data.e_export_total,
+                data.u_a, data.u_b, data.u_c, data.i_a, data.i_b, data.i_c, data.p_a, data.p_b, data.p_c,
+                data.p_grid_total, data.p_ac_grid_total, data.q_grid_total, data.s_grid_total, data.pf, data.f, data.created_at
+            ))
+            return cursor.lastrowid
+
+    def post_grid_realtime_batch(self, records: List[GridRealtimeCreate]):
+        if not records:
+            return
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.executemany("""
+                INSERT INTO grid_realtime (
+                    project_id, e_import_daily, e_export_daily, e_import_total, e_export_total,
+                    u_a, u_b, u_c, i_a, i_b, i_c, p_a, p_b, p_c,
+                    p_grid_total, p_ac_grid_total, q_grid_total, s_grid_total, pf, f, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    d.project_id, d.e_import_daily, d.e_export_daily, d.e_import_total, d.e_export_total,
+                    d.u_a, d.u_b, d.u_c, d.i_a, d.i_b, d.i_c, d.p_a, d.p_b, d.p_c,
+                    d.p_grid_total, d.p_ac_grid_total, d.q_grid_total, d.s_grid_total, d.pf, d.f, d.created_at
+                ) for d in records
+            ])
+
+    def get_latest_grid_realtime(self, project_id: int) -> Optional[GridRealtimeResponse]:
+        with self._connect() as conn:
+            row = conn.execute("""
+                SELECT * FROM grid_realtime WHERE project_id = ? ORDER BY id DESC LIMIT 1
+            """, (project_id,)).fetchone()
+            return to_dataclass(GridRealtimeResponse, row) if row else None
+
+    # --- Load Realtime ---
+    def post_load_realtime(self, data: LoadRealtimeCreate) -> int:
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO load_realtime (
+                    project_id, e_daily, e_total, p_load, e_backup_daily, e_backup_total,
+                    u_backup_a, u_backup_b, u_backup_c, i_backup_a, i_backup_b, i_backup_c,
+                    p_backup_a, p_backup_b, p_backup_c, s_backup_load,
+                    e_smart_daily, e_smart_total, u_smart_a, u_smart_b, u_smart_c,
+                    i_smart_a, i_smart_b, i_smart_c, p_smart_a, p_smart_b, p_smart_c,
+                    s_smart_load, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                data.project_id, data.e_daily, data.e_total, data.p_load, data.e_backup_daily, data.e_backup_total,
+                data.u_backup_a, data.u_backup_b, data.u_backup_c, data.i_backup_a, data.i_backup_b, data.i_backup_c,
+                data.p_backup_a, data.p_backup_b, data.p_backup_c, data.s_backup_load,
+                data.e_smart_daily, data.e_smart_total, data.u_smart_a, data.u_smart_b, data.u_smart_c,
+                data.i_smart_a, data.i_smart_b, data.i_smart_c, data.p_smart_a, data.p_smart_b, data.p_smart_c,
+                data.s_smart_load, data.created_at
+            ))
+            return cursor.lastrowid
+
+    def post_load_realtime_batch(self, records: List[LoadRealtimeCreate]):
+        if not records:
+            return
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.executemany("""
+                INSERT INTO load_realtime (
+                    project_id, e_daily, e_total, p_load, e_backup_daily, e_backup_total,
+                    u_backup_a, u_backup_b, u_backup_c, i_backup_a, i_backup_b, i_backup_c,
+                    p_backup_a, p_backup_b, p_backup_c, s_backup_load,
+                    e_smart_daily, e_smart_total, u_smart_a, u_smart_b, u_smart_c,
+                    i_smart_a, i_smart_b, i_smart_c, p_smart_a, p_smart_b, p_smart_c,
+                    s_smart_load, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    d.project_id, d.e_daily, d.e_total, d.p_load, d.e_backup_daily, d.e_backup_total,
+                    d.u_backup_a, d.u_backup_b, d.u_backup_c, d.i_backup_a, d.i_backup_b, d.i_backup_c,
+                    d.p_backup_a, d.p_backup_b, d.p_backup_c, d.s_backup_load,
+                    d.e_smart_daily, d.e_smart_total, d.u_smart_a, d.u_smart_b, d.u_smart_c,
+                    d.i_smart_a, d.i_smart_b, d.i_smart_c, d.p_smart_a, d.p_smart_b, d.p_smart_c,
+                    d.s_smart_load, d.created_at
+                ) for d in records
+            ])
+
+    def get_latest_load_realtime(self, project_id: int) -> Optional[LoadRealtimeResponse]:
+        with self._connect() as conn:
+            row = conn.execute("""
+                SELECT * FROM load_realtime WHERE project_id = ? ORDER BY id DESC LIMIT 1
+            """, (project_id,)).fetchone()
+            return to_dataclass(LoadRealtimeResponse, row) if row else None
+
+    # --- Battery Realtime ---
+    def post_battery_realtime(self, data: BatteryRealtimeCreate) -> int:
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO battery_realtime (
+                    project_id, serial_number, cycle_count, e_charge_daily, e_discharge_daily,
+                    e_charge_total, e_discharge_total, inv_batt_u, inv_batt_i, inv_batt_p,
+                    bms_batt_u, bms_batt_i, bms_batt_p, bms_batt_soc, bms_batt_soh,
+                    bms_max_charge_i, bms_max_discharge_i, bms_discharge_volt_limit,
+                    bms_state, bms_min_cell_volt, bms_max_cell_volt, bms_min_cell_temp,
+                    bms_max_cell_temp, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                data.project_id, data.serial_number, data.cycle_count, data.e_charge_daily, data.e_discharge_daily,
+                data.e_charge_total, data.e_discharge_total, data.inv_batt_u, data.inv_batt_i, data.inv_batt_p,
+                data.bms_batt_u, data.bms_batt_i, data.bms_batt_p, data.bms_batt_soc, data.bms_batt_soh,
+                data.bms_max_charge_i, data.bms_max_discharge_i, data.bms_discharge_volt_limit,
+                data.bms_state, data.min_cell_volt if hasattr(data, 'min_cell_volt') else getattr(data, 'bms_min_cell_volt', 0.0),
+                getattr(data, 'bms_max_cell_volt', 0.0), getattr(data, 'bms_min_cell_temp', 0.0),
+                getattr(data, 'bms_max_cell_temp', 0.0), data.created_at
+            ))
+            return cursor.lastrowid
+
+    def post_battery_realtime_batch(self, records: List[BatteryRealtimeCreate]):
+        if not records:
+            return
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.executemany("""
+                INSERT INTO battery_realtime (
+                    project_id, serial_number, cycle_count, e_charge_daily, e_discharge_daily,
+                    e_charge_total, e_discharge_total, inv_batt_u, inv_batt_i, inv_batt_p,
+                    bms_batt_u, bms_batt_i, bms_batt_p, bms_batt_soc, bms_batt_soh,
+                    bms_max_charge_i, bms_max_discharge_i, bms_discharge_volt_limit,
+                    bms_state, bms_min_cell_volt, bms_max_cell_volt, bms_min_cell_temp,
+                    bms_max_cell_temp, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    d.project_id, d.serial_number, d.cycle_count, d.e_charge_daily, d.e_discharge_daily,
+                    d.e_charge_total, d.e_discharge_total, d.inv_batt_u, d.inv_batt_i, d.inv_batt_p,
+                    d.bms_batt_u, d.bms_batt_i, d.bms_batt_p, d.bms_batt_soc, d.bms_batt_soh,
+                    d.bms_max_charge_i, d.bms_max_discharge_i, d.bms_discharge_volt_limit,
+                    d.bms_state, getattr(d, 'bms_min_cell_volt', 0.0), getattr(d, 'bms_max_cell_volt', 0.0),
+                    getattr(d, 'bms_min_cell_temp', 0.0), getattr(d, 'bms_max_cell_temp', 0.0), d.created_at
+                ) for d in records
+            ])
+
+    def get_latest_battery_realtime_by_project(self, project_id: int) -> List[BatteryRealtimeResponse]:
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT * FROM battery_realtime
+                WHERE id IN (
+                    SELECT MAX(id) FROM battery_realtime
+                    WHERE project_id = ?
+                    GROUP BY serial_number
+                )
+            """, (project_id,)).fetchall()
+            return [to_dataclass(BatteryRealtimeResponse, r) for r in rows]

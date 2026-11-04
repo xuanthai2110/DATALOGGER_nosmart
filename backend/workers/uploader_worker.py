@@ -51,7 +51,8 @@ class UploaderWorker(threading.Thread):
                     ]
                     if not approved_invs:
                         continue
-                    payload_list = self.telemetry.build_payload_from_cache(proj.id, proj.server_id, approved_invs, self.cache_db)
+                    tel_version = getattr(proj, "telemetry_version", "v1") or "v1"
+                    payload_list = self.telemetry.build_payload_from_cache(proj.id, proj.server_id, approved_invs, self.cache_db, telemetry_version=tel_version)
                     
                     if payload_list:
                         # 3. Quăng vào outbox trước để lỡ cúp điện thì không mất

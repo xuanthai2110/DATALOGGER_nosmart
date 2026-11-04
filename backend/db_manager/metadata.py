@@ -208,6 +208,8 @@ class MetadataDB(BaseDB):
             self._ensure_column(conn, "inverters", "comm_id", "comm_id INTEGER")
             self._ensure_column(conn, "projects", "server_account_id", "server_account_id INTEGER")
             self._ensure_column(conn, "projects", "telemetry_mode", "telemetry_mode TEXT DEFAULT 'Realtime'")
+            self._ensure_column(conn, "projects", "telemetry_version", "telemetry_version TEXT DEFAULT 'v1'")
+            self._ensure_column(conn, "projects", "telemetry_schedule", "telemetry_schedule TEXT DEFAULT 'solar_only'")
             self._ensure_column(conn, "comm_config", "multi_master", "multi_master INTEGER DEFAULT 0")
             self._ensure_column(conn, "comm_config", "is_master", "is_master INTEGER DEFAULT 1")
             self._ensure_column(conn, "meters", "location", "location TEXT DEFAULT 'GRID'")
@@ -257,13 +259,15 @@ class MetadataDB(BaseDB):
                     INSERT INTO projects (
                         project_index, elec_meter_no, elec_price_per_kwh, name, location, lat, lon,
                         capacity_kwp, ac_capacity_kw, inverter_count, server_id, server_request_id,
-                        server_account_id, telemetry_mode
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        server_account_id, telemetry_mode, telemetry_version, telemetry_schedule
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (next_idx, data_dict.get("elec_meter_no"), data_dict.get("elec_price_per_kwh"),
                       data_dict.get("name"), data_dict.get("location"), data_dict.get("lat"), data_dict.get("lon"),
                       data_dict.get("capacity_kwp"), data_dict.get("ac_capacity_kw"), data_dict.get("inverter_count"),
                       data_dict.get("server_id"), data_dict.get("server_request_id"), data_dict.get("server_account_id"),
-                      data_dict.get("telemetry_mode") or "Realtime"))
+                      data_dict.get("telemetry_mode") or "Realtime",
+                      data_dict.get("telemetry_version") or "v1",
+                      data_dict.get("telemetry_schedule") or "solar_only"))
                 final_id = cursor.lastrowid
                 
             conn.commit()
@@ -281,13 +285,15 @@ class MetadataDB(BaseDB):
                 INSERT INTO projects (
                     project_index, elec_meter_no, elec_price_per_kwh, name, location, lat, lon,
                     capacity_kwp, ac_capacity_kw, inverter_count, server_id, server_request_id,
-                    server_account_id, telemetry_mode
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    server_account_id, telemetry_mode, telemetry_version, telemetry_schedule
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (next_idx, data_dict.get("elec_meter_no"), data_dict.get("elec_price_per_kwh"),
                   data_dict.get("name"), data_dict.get("location"), data_dict.get("lat"), data_dict.get("lon"),
                   data_dict.get("capacity_kwp"), data_dict.get("ac_capacity_kw"), data_dict.get("inverter_count"),
                   data_dict.get("server_id"), data_dict.get("server_request_id"), data_dict.get("server_account_id"),
-                  data_dict.get("telemetry_mode") or "Realtime"))
+                  data_dict.get("telemetry_mode") or "Realtime",
+                      data_dict.get("telemetry_version") or "v1",
+                      data_dict.get("telemetry_schedule") or "solar_only"))
             conn.commit()
             return cursor.lastrowid
 

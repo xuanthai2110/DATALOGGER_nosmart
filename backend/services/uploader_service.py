@@ -38,8 +38,11 @@ class UploaderService:
                 payload.pop("data_type", None)
                 payload.pop("timestamp", None)
                 
+                tel_ver = (getattr(proj_meta, "telemetry_version", "v1") or "v1").lower()
                 if data_type == "EVN":
                     url = f"{API_BASE_URL}/api/telemetry/evn/project/{server_id}"
+                elif tel_ver == "v2":
+                    url = f"{API_BASE_URL}/api/telemetry/v2/project/{server_id}"
                 else:
                     url = f"{API_BASE_URL}/api/telemetry/project/{server_id}"
 
@@ -48,7 +51,7 @@ class UploaderService:
                 inv_sns = [inv.get("serial_number") for inv in payload.get("inverters", []) if isinstance(inv, dict) and inv.get("serial_number")]
                 sns_str = f".{{{', '.join(inv_sns)}}}" if inv_sns else ""
                 
-                logger.info(f"[Uploader] Sending {data_type} telemetry for project {server_id} to {url}{sns_str}...")
+                logger.info(f"[Uploader] Sending {data_type} (Telemetry {tel_ver.upper()}) for project {server_id} to {url}{sns_str}...")
                 response = requests.post(url, json=payload, headers=headers, timeout=15)
                 
                 if response.status_code == 401:
@@ -138,8 +141,11 @@ class UploaderService:
         payload.pop("timestamp", None)
         
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        tel_ver = (getattr(proj_meta, "telemetry_version", "v1") or "v1").lower()
         if data_type == "EVN":
             url = f"{API_BASE_URL}/api/telemetry/evn/project/{server_id}"
+        elif tel_ver == "v2":
+            url = f"{API_BASE_URL}/api/telemetry/v2/project/{server_id}"
         else:
             url = f"{API_BASE_URL}/api/telemetry/project/{server_id}"
 
@@ -147,7 +153,7 @@ class UploaderService:
         sns_str = f".{{{', '.join(inv_sns)}}}" if inv_sns else ""
 
         try:
-            logger.info(f"[Uploader] Sending IMMEDIATE {data_type} for project {server_id} to {url}{sns_str}...")
+            logger.info(f"[Uploader] Sending IMMEDIATE {data_type} (Telemetry {tel_ver.upper()}) for project {server_id} to {url}{sns_str}...")
             resp = requests.post(url, json=payload, headers=headers, timeout=10)
             if resp.status_code == 401:
                 logger.warning(f"[Uploader] Immediate 401 for project {server_id}. Refreshing token...")

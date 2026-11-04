@@ -1,7 +1,7 @@
 import logging
 import json
 from datetime import datetime
-from typing import Any, List
+from typing import Any, List, Optional, Dict
 from backend.db_manager import CacheDB
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,14 @@ class TelemetryService:
     def __init__(self, realtime_db):
         self.realtime_db = realtime_db
 
-    def build_payload_from_cache(self, project_id: int, server_id: int, inverters_meta: list, cache_db: CacheDB) -> list:
+    def build_payload_from_cache(
+        self,
+        project_id: int,
+        server_id: int,
+        inverters_meta: list,
+        cache_db: CacheDB,
+        telemetry_version: str = "v1"
+    ) -> list:
         now = datetime.now()
         payload_created_at = self._format_ts(now.isoformat())
         
@@ -92,7 +99,7 @@ class TelemetryService:
                     try:
                         raw_errs = json.loads(err_row["fault_json"])
                         # Bỏ qua lỗi PV bất thường của Sungrow khi đẩy lên server
-                        if getattr(inv, "brand", "").upper() == "SUNGROW":
+                        if (getattr(inv, "brand", "") or "").upper() == "SUNGROW":
                             from backend.services.fault_mappings import is_sungrow_pv_abnormal_fault
                             filtered = []
                             for item in raw_errs:
@@ -122,7 +129,7 @@ class TelemetryService:
                         "created_at": payload_created_at
                     }], payload_created_at)
             if not errors:
-                if getattr(inv, "brand", "").upper() == "SUNGROW":
+                if (getattr(inv, "brand", "") or "").upper() == "SUNGROW":
                     errors = [{
                         "fault_code": 1,
                         "fault_description": "ĐANG VẬN HÀNH",
@@ -178,11 +185,114 @@ class TelemetryService:
             "created_at": payload_created_at
         }
             
-        # Final Payload EXACTLY as data.json
-        payload = {
-            "project": project_json,
-            "inverters": inverters_json
-        }
+        # Build payload according to telemetry_version
+        if (telemetry_version or "v1").lower() == "v2":
+            # 1. Grid Block
+            grid_row = cache_db.get_grid_cache(project_id, max_age_seconds=None)
+            grid_json = None
+            if grid_row:
+                grid_json = {
+                    "e_import_daily": self._num_or_none(grid_row.get("e_import_daily")),
+                    "e_export_daily": self._num_or_none(grid_row.get("e_export_daily")),
+                    "e_import_total": self._num_or_none(grid_row.get("e_import_total")),
+                    "e_export_total": self._num_or_none(grid_row.get("e_export_total")),
+                    "u_a": self._num_or_none(grid_row.get("u_a")),
+                    "u_b": self._num_or_none(grid_row.get("u_b")),
+                    "u_c": self._num_or_none(grid_row.get("u_c")),
+                    "i_a": self._num_or_none(grid_row.get("i_a")),
+                    "i_b": self._num_or_none(grid_row.get("i_b")),
+                    "i_c": self._num_or_none(grid_row.get("i_c")),
+                    "p_a": self._num_or_none(grid_row.get("p_a")),
+                    "p_b": self._num_or_none(grid_row.get("p_b")),
+                    "p_c": self._num_or_none(grid_row.get("p_c")),
+                    "p_grid_total": self._num_or_none(grid_row.get("p_grid_total")),
+                    "p_ac_grid_total": self._num_or_none(grid_row.get("p_ac_grid_total", grid_row.get("p_grid_total"))),
+                    "q_grid_total": self._num_or_none(grid_row.get("q_grid_total")),
+                    "s_grid_total": self._num_or_none(grid_row.get("s_grid_total")),
+                    "pf": self._num_or_none(grid_row.get("pf"), 3),
+                    "f": self._num_or_none(grid_row.get("f")),
+                    "created_at": payload_created_at
+                }
+
+            # 2. Load Block
+            load_row = cache_db.get_load_cache(project_id, max_age_seconds=None)
+            load_json = None
+            if load_row:
+                load_json = {
+                    "e_daily": self._num_or_none(load_row.get("e_daily")),
+                    "e_total": self._num_or_none(load_row.get("e_total")),
+                    "p_load": self._num_or_none(load_row.get("p_load")),
+                    "e_backup_daily": self._num_or_none(load_row.get("e_backup_daily")),
+                    "e_backup_total": self._num_or_none(load_row.get("e_backup_total")),
+                    "u_backup_a": self._num_or_none(load_row.get("u_backup_a")),
+                    "u_backup_b": self._num_or_none(load_row.get("u_backup_b")),
+                    "u_backup_c": self._num_or_none(load_row.get("u_backup_c")),
+                    "i_backup_a": self._num_or_none(load_row.get("i_backup_a")),
+                    "i_backup_b": self._num_or_none(load_row.get("i_backup_b")),
+                    "i_backup_c": self._num_or_none(load_row.get("i_backup_c")),
+                    "p_backup_a": self._num_or_none(load_row.get("p_backup_a")),
+                    "p_backup_b": self._num_or_none(load_row.get("p_backup_b")),
+                    "p_backup_c": self._num_or_none(load_row.get("p_backup_c")),
+                    "s_backup_load": self._num_or_none(load_row.get("s_backup_load")),
+                    "e_smart_daily": self._num_or_none(load_row.get("e_smart_daily")),
+                    "e_smart_total": self._num_or_none(load_row.get("e_smart_total")),
+                    "u_smart_a": self._num_or_none(load_row.get("u_smart_a")),
+                    "u_smart_b": self._num_or_none(load_row.get("u_smart_b")),
+                    "u_smart_c": self._num_or_none(load_row.get("u_smart_c")),
+                    "i_smart_a": self._num_or_none(load_row.get("i_smart_a")),
+                    "i_smart_b": self._num_or_none(load_row.get("i_smart_b")),
+                    "i_smart_c": self._num_or_none(load_row.get("i_smart_c")),
+                    "p_smart_a": self._num_or_none(load_row.get("p_smart_a")),
+                    "p_smart_b": self._num_or_none(load_row.get("p_smart_b")),
+                    "p_smart_c": self._num_or_none(load_row.get("p_smart_c")),
+                    "s_smart_load": self._num_or_none(load_row.get("s_smart_load")),
+                    "created_at": payload_created_at
+                }
+
+            # 3. Batteries Block
+            battery_rows = cache_db.get_battery_cache_by_project(project_id, max_age_seconds=None)
+            batteries_json = []
+            for b in battery_rows:
+                batteries_json.append({
+                    "serial_number": str(b.get("serial_number") or ""),
+                    "cycle_count": int(b["cycle_count"]) if b.get("cycle_count") is not None else None,
+                    "e_charge_daily": self._num_or_none(b.get("e_charge_daily")),
+                    "e_discharge_daily": self._num_or_none(b.get("e_discharge_daily")),
+                    "e_charge_total": self._num_or_none(b.get("e_charge_total")),
+                    "e_discharge_total": self._num_or_none(b.get("e_discharge_total")),
+                    "inv_batt_u": self._num_or_none(b.get("inv_batt_u")),
+                    "inv_batt_i": self._num_or_none(b.get("inv_batt_i")),
+                    "inv_batt_p": self._num_or_none(b.get("inv_batt_p")),
+                    "bms_batt_u": self._num_or_none(b.get("bms_batt_u")),
+                    "bms_batt_i": self._num_or_none(b.get("bms_batt_i")),
+                    "bms_batt_p": self._num_or_none(b.get("bms_batt_p")),
+                    "bms_batt_soc": self._num_or_none(b.get("bms_batt_soc")),
+                    "bms_batt_soh": self._num_or_none(b.get("bms_batt_soh")),
+                    "bms_max_charge_i": self._num_or_none(b.get("bms_max_charge_i")),
+                    "bms_max_discharge_i": self._num_or_none(b.get("bms_max_discharge_i")),
+                    "bms_discharge_volt_limit": self._num_or_none(b.get("bms_discharge_volt_limit")),
+                    "bms_state": b.get("bms_state"),
+                    "bms_min_cell_volt": self._num_or_none(b.get("bms_min_cell_volt")),
+                    "bms_max_cell_volt": self._num_or_none(b.get("bms_max_cell_volt")),
+                    "bms_min_cell_temp": self._num_or_none(b.get("bms_min_cell_temp")),
+                    "bms_max_cell_temp": self._num_or_none(b.get("bms_max_cell_temp")),
+                    "created_at": payload_created_at
+                })
+
+            payload = {
+                "project": project_json,
+                "inverters": inverters_json,
+                "grid": grid_json,
+                "load": load_json,
+                "batteries": batteries_json
+            }
+        else:
+            # Telemetry V1
+            payload = {
+                "project": project_json,
+                "inverters": inverters_json
+            }
+
         return [self._normalize_payload(payload)]
 
     def is_all_inverters_sleep(self, inverter_ids: list[int], cache_db: CacheDB) -> bool:
@@ -294,3 +404,13 @@ class TelemetryService:
             return float(value)
         except (TypeError, ValueError):
             return default
+
+    @staticmethod
+    def _num_or_none(value: Any, round_digits: Optional[int] = 2) -> Optional[float]:
+        if value is None:
+            return None
+        try:
+            f = float(value)
+            return round(f, round_digits) if round_digits is not None else f
+        except (TypeError, ValueError):
+            return None

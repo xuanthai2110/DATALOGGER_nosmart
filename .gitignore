@@ -78,13 +78,16 @@ output_cache.txt
 output_cache.md
 polling.log
 
-test/
-backend/tests/
+backend/tests
 backend/Test_modbus.py
 
 # ========================
 # Project specific folders
 # ========================
 backend/static/uploads/
-prod/
+prod
 backend/prod/
+scratch
+docx
+promt
+docs

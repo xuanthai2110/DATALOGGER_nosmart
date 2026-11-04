@@ -2704,6 +2704,10 @@ function onPlantModeChange() {
     if (plant) {
 
         document.getElementById('mode-telemetry-select').value = plant.telemetry_mode || "Realtime";
+        const elVer = document.getElementById('mode-telemetry-version-select');
+        if (elVer) elVer.value = plant.telemetry_version || "v1";
+        const elSched = document.getElementById('mode-telemetry-schedule-select');
+        if (elSched) elSched.value = plant.telemetry_schedule || "solar_only";
 
     }
 
@@ -2718,24 +2722,28 @@ async function savePlantMode() {
     if (!plantId) return alert("Vui lòng chọn Plant!");
 
     const mode = document.getElementById('mode-telemetry-select').value;
-
-
+    const versionEl = document.getElementById('mode-telemetry-version-select');
+    const version = versionEl ? versionEl.value : "v1";
+    const schedEl = document.getElementById('mode-telemetry-schedule-select');
+    const schedule = schedEl ? schedEl.value : "solar_only";
 
     showToast("Đang lưu", "Đang cập nhật chế độ hoạt động cho Plant...");
 
-    const r = await apiCall(`/projects/${plantId}`, 'PATCH', { telemetry_mode: mode });
+    const r = await apiCall(`/projects/${plantId}`, 'PATCH', { telemetry_mode: mode, telemetry_version: version, telemetry_schedule: schedule });
 
     if (r && r.ok !== false) {
 
         showToast("Thành công", "Đã cập nhật chế độ gửi dữ liệu thành công!");
 
-        // Cập nhật telemetry_mode trong settingsProjects cục bộ
+        // Cập nhật telemetry_mode & telemetry_version trong settingsProjects cục bộ
 
         const idx = settingsProjects.findIndex(p => String(p.id) === String(plantId));
 
         if (idx !== -1) {
 
             settingsProjects[idx].telemetry_mode = mode;
+            settingsProjects[idx].telemetry_version = version;
+            settingsProjects[idx].telemetry_schedule = schedule;
 
         }
 

@@ -205,8 +205,10 @@ class LogicWorker(threading.Thread):
             active_invs = [inv for inv in invs if getattr(inv, "is_active", True)]
             logger.info(f"[RealtimeMQTT] Active inverters: {[inv.id for inv in active_invs]}")
             
+            tel_version = getattr(proj_meta, "telemetry_version", "v1") or "v1"
             payload_list = self.telemetry.build_payload_from_cache(
-                project_id, server_id, active_invs, self.cache_db
+                project_id, server_id, active_invs, self.cache_db,
+                telemetry_version=tel_version
             )
             
             if not payload_list:

@@ -30,6 +30,8 @@ class ProjectCreate:
     evn_slave_id: Optional[int] = 1
     evn_project_id: Optional[int] = None
     telemetry_mode: Optional[str] = "Realtime"
+    telemetry_version: Optional[str] = "v1"
+    telemetry_schedule: Optional[str] = "solar_only"
 
 
 # =========================
@@ -58,6 +60,8 @@ class ProjectUpdate:
     server_account_id: Optional[int] = None
     sync_status: Optional[str] = None
     telemetry_mode: Optional[str] = None
+    telemetry_version: Optional[str] = None
+    telemetry_schedule: Optional[str] = None
 
     # ===== EVN =====
     evn_slave_id: Optional[int] = None
@@ -91,6 +95,8 @@ class ProjectResponse:
     server_account_id: Optional[int] = None
     sync_status: str = "pending"
     telemetry_mode: Optional[str] = "Realtime"
+    telemetry_version: Optional[str] = "v1"
+    telemetry_schedule: Optional[str] = "solar_only"
 
     # ===== EVN =====
     evn_slave_id: Optional[int] = 0
