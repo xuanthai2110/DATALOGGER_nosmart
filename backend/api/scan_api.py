@@ -111,11 +111,12 @@ def get_models():
         return {
             "Sungrow": sorted(list(set(valid_sungrow))),
             "Huawei": sorted(list(set(valid_huawei))),
-            "GoodWe": ["GW80KMT", "GW100K-GT", "GW150K-GT-G10"]
+            "GoodWe": ["GW80KMT", "GW100K-GT", "GW150K-GT-G10"],
+            "Solis": ["100K", "110K", "S6_EH3P10K", "S6_EH3P99_9K10_NV_YD_H"]
         }
     except Exception as e:
         logger.error(f"[scan/models] Error: {e}")
-        return {"Sungrow": [], "Huawei": [], "GoodWe": []}
+        return {"Sungrow": [], "Huawei": [], "GoodWe": [], "Solis": []}
 
 # Global state for scanning
 class ScanState:
@@ -221,7 +222,9 @@ def get_meter_models():
     return {
         "Chint": ["DTSU666"],
         "Acrel": ["DTSD1352"],
-        "Goodwe": ["DG_M330"]
+        "Goodwe": ["DG_M330"],
+        "Eastron": ["SDM630CT"],
+        "Solis": ["S6_METER", "S6_EH3P10K", "S6_EH3P99_9K10_NV_YD_H"]
     }
 
 @router.post("/meters/start")
