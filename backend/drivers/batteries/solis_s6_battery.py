@@ -169,5 +169,6 @@ class BatterySoliss6battery(BatteryDriverBase):
 
 
 # Alias hỗ trợ dynamic loader
-BatterySoliss6eh3p999k10nvydh = BatterySoliss6battery
+BatterySoliss6eh3p = BatterySoliss6battery
 BatterySoliss6eh3p10k = BatterySoliss6battery
+BatterySoliss6eh3p999k10nvydh = BatterySoliss6battery

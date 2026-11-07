@@ -133,5 +133,6 @@ class MeterSoliss6meter(MeterDriverBase):
 
 
 # Alias hỗ trợ dynamic loader
-MeterSoliss6eh3p999k10nvydh = MeterSoliss6meter
+MeterSoliss6eh3p = MeterSoliss6meter
 MeterSoliss6eh3p10k = MeterSoliss6meter
+MeterSoliss6eh3p999k10nvydh = MeterSoliss6meter
