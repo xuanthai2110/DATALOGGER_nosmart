@@ -48,6 +48,8 @@ let settingsInverters = [];
 
 let settingsMeters = [];
 
+let settingsBatteries = [];
+
 let foundInverters = [];
 
 let foundMeters = [];
@@ -106,7 +108,7 @@ async function loadSettings() {
 
         const projOptions = ['<option value="">-- Chọn dự án --</option>', ...settingsProjects.map(p => `<option value="${p.id}">${p.name}</option>`)].join('');
 
-        const projectDropdownIds = ['inv-mgmt-project-filter', 'meter-mgmt-project-filter', 'inv-proj-select', 'meter-proj-select', 'sync-project-select'];
+        const projectDropdownIds = ['inv-mgmt-project-filter', 'meter-mgmt-project-filter', 'battery-mgmt-project-filter', 'inv-proj-select', 'meter-proj-select', 'batt-proj-select', 'sync-project-select'];
 
         
 
@@ -203,6 +205,8 @@ async function loadSettings() {
         renderInvertersByProject();
 
         renderMetersByProject();
+
+        renderBatteriesByProject();
 
         renderScanResults();
 
@@ -2293,6 +2297,289 @@ async function deleteMeter(id) {
 
     });
 
+}
+
+
+
+// ==========================================
+// === QUẢN LÝ PIN LƯU TRỮ (BATTERY / BMS) ===
+// ==========================================
+
+async function renderBatteriesByProject() {
+    const filterEl = document.getElementById('battery-mgmt-project-filter');
+    const tbody = document.getElementById('body-settings-batteries');
+    if (!filterEl || !tbody) return;
+
+    const projId = filterEl.value;
+    if (!projId) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td></tr>';
+        const formEl = document.getElementById('form-battery');
+        if (formEl) formEl.classList.add('hidden');
+        return;
+    }
+
+    try {
+        const data = await apiCall(`/batteries/project/${projId}`);
+        settingsBatteries = data || [];
+
+        if (settingsBatteries.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Dự án này chưa có Pin lưu trữ (Battery) nào.</td></tr>';
+        } else {
+            tbody.innerHTML = settingsBatteries.map(b => {
+                const isActive = b.is_active === true || b.is_active === 1 || b.is_active === "true";
+                const statusBadge = isActive
+                    ? '<span style="color:var(--success); font-weight:600;"><i class="fas fa-check-circle"></i> Hoạt động</span>'
+                    : '<span style="color:var(--danger); font-weight:600;"><i class="fas fa-times-circle"></i> Ngưng</span>';
+
+                // Tìm Inverter tương ứng nếu có
+                let invLabel = '<span style="opacity:0.5;">Chưa gán</span>';
+                if (b.inverter_id) {
+                    const inv = settingsInverters.find(i => String(i.id) === String(b.inverter_id));
+                    if (inv) {
+                        invLabel = `<span style="font-weight:600; color:var(--primary);">#${inv.id}</span> (${inv.model || inv.serial_number || 'Inv'})`;
+                    } else {
+                        invLabel = `<span style="font-weight:600; color:var(--primary);">Inv #${b.inverter_id}</span>`;
+                    }
+                }
+
+                const capParts = [];
+                if (b.capacity_kwh != null) capParts.push(`${b.capacity_kwh} kWh`);
+                if (b.capacity_ah != null) capParts.push(`${b.capacity_ah} Ah`);
+                const capStr = capParts.length > 0 ? capParts.join(' / ') : '--';
+
+                return `
+                    <tr>
+                        <td><strong>${b.serial_number || 'N/A'}</strong></td>
+                        <td><span style="padding: 2px 8px; border-radius: 4px; font-size: 11px; background: rgba(147, 51, 234, 0.15); color: #a855f7;">Pack #${b.battery_index || 1}</span></td>
+                        <td>${b.brand || ''} ${b.model || ''}</td>
+                        <td>${capStr}</td>
+                        <td>${invLabel}</td>
+                        <td>${statusBadge}</td>
+                        <td class="action-btns">
+                            <button class="action-btn edit" onclick='editBattery(${JSON.stringify(b)})' title="Sửa"><i class="fas fa-edit"></i></button>
+                            <button class="action-btn delete" onclick="deleteBattery(${b.id})" title="Xóa"><i class="fas fa-trash"></i></button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    } catch(err) {
+        console.error("Lỗi khi tải danh sách battery:", err);
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--danger);">Lỗi tải danh sách pin lưu trữ.</td></tr>';
+    }
+}
+
+function handleBatteryProjectChange(selectedInvId = null) {
+    const projSelect = document.getElementById('batt-proj-select');
+    const invSelect = document.getElementById('batt-inv-select');
+    if (!projSelect || !invSelect) return;
+
+    const projId = projSelect.value;
+    if (!projId) {
+        invSelect.innerHTML = '<option value="">-- Chọn Inverter (Tùy chọn) --</option>';
+        return;
+    }
+
+    const filteredInvs = settingsInverters.filter(i => String(i.project_id) === String(projId));
+    let options = ['<option value="">-- Chọn Inverter (Tùy chọn) --</option>'];
+    filteredInvs.forEach(i => {
+        const isSel = selectedInvId && String(i.id) === String(selectedInvId) ? 'selected' : '';
+        options.push(`<option value="${i.id}" ${isSel}>#${i.id} - ${i.model || ''} (${i.serial_number || ''})</option>`);
+    });
+    invSelect.innerHTML = options.join('');
+}
+
+function showAddBatteryForm() {
+    const filterEl = document.getElementById('battery-mgmt-project-filter');
+    const formEl = document.getElementById('form-battery');
+    if (!formEl) return;
+
+    resetBatteryForm();
+
+    let curProjId = filterEl ? filterEl.value : '';
+    if (!curProjId && settingsProjects.length > 0) {
+        curProjId = settingsProjects[0].id;
+        if (filterEl) filterEl.value = curProjId;
+    }
+
+    const projSelect = document.getElementById('batt-proj-select');
+    if (projSelect && curProjId) {
+        projSelect.value = curProjId;
+    }
+
+    handleBatteryProjectChange();
+
+    document.getElementById('form-battery-title').innerHTML = '<i class="fas fa-plus-circle"></i> Thêm Battery Mới';
+    const delBtn = document.getElementById('btn-delete-battery');
+    if (delBtn) delBtn.classList.add('hidden');
+
+    formEl.classList.remove('hidden');
+    formEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function editBattery(b) {
+    const formEl = document.getElementById('form-battery');
+    if (!formEl) return;
+
+    document.getElementById('batt-id').value = b.id || '';
+    document.getElementById('batt-proj-select').value = b.project_id || '';
+    handleBatteryProjectChange(b.inverter_id);
+
+    document.getElementById('batt-sn').value = b.serial_number || '';
+    document.getElementById('batt-index').value = b.battery_index || 1;
+    document.getElementById('batt-brand').value = b.brand || 'Solis';
+    document.getElementById('batt-model').value = b.model || 'S6_EH3P';
+    document.getElementById('batt-cap-kwh').value = b.capacity_kwh != null ? b.capacity_kwh : '';
+    document.getElementById('batt-cap-ah').value = b.capacity_ah != null ? b.capacity_ah : '';
+    document.getElementById('batt-modules-series').value = b.modules_in_series != null ? b.modules_in_series : '';
+    document.getElementById('batt-parallel-count').value = b.num_parallel_connections != null ? b.num_parallel_connections : '';
+    document.getElementById('batt-is-active').value = (b.is_active === false || b.is_active === 0 || b.is_active === "false") ? 'false' : 'true';
+
+    if (b.usage_start_at) {
+        try {
+            const d = new Date(b.usage_start_at);
+            const pad = (n) => String(n).padStart(2, '0');
+            const localIso = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            document.getElementById('batt-usage-start').value = localIso;
+        } catch(e) {
+            document.getElementById('batt-usage-start').value = '';
+        }
+    } else {
+        document.getElementById('batt-usage-start').value = '';
+    }
+
+    document.getElementById('form-battery-title').innerHTML = `<i class="fas fa-edit"></i> Chỉnh sửa Battery #${b.id} (${b.serial_number || ''})`;
+    const delBtn = document.getElementById('btn-delete-battery');
+    if (delBtn) delBtn.classList.remove('hidden');
+
+    formEl.classList.remove('hidden');
+    formEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function saveBattery() {
+    const id = document.getElementById('batt-id').value;
+    const projId = parseInt(document.getElementById('batt-proj-select').value);
+    const invIdVal = document.getElementById('batt-inv-select').value;
+    const invId = invIdVal ? parseInt(invIdVal) : null;
+
+    if (!projId || isNaN(projId)) {
+        return alert("Vui lòng chọn Dự án cho Battery!");
+    }
+
+    let sn = document.getElementById('batt-sn').value.trim();
+    const battIndex = parseInt(document.getElementById('batt-index').value) || 1;
+    if (!sn) {
+        sn = "BAT_" + battIndex + "_" + Date.now().toString().slice(-6);
+    }
+
+    const brand = document.getElementById('batt-brand').value.trim() || 'Solis';
+    const model = document.getElementById('batt-model').value.trim() || 'S6_EH3P';
+
+    const capKwhVal = document.getElementById('batt-cap-kwh').value;
+    const capAhVal = document.getElementById('batt-cap-ah').value;
+    const modSeriesVal = document.getElementById('batt-modules-series').value;
+    const parallelVal = document.getElementById('batt-parallel-count').value;
+
+    const body = {
+        project_id: projId,
+        inverter_id: invId,
+        serial_number: sn,
+        battery_index: battIndex,
+        brand: brand,
+        model: model,
+        capacity_kwh: capKwhVal ? parseFloat(capKwhVal) : null,
+        capacity_ah: capAhVal ? parseFloat(capAhVal) : null,
+        modules_in_series: modSeriesVal ? parseInt(modSeriesVal) : null,
+        num_parallel_connections: parallelVal ? parseInt(parallelVal) : null,
+        is_active: document.getElementById('batt-is-active').value === 'true',
+        usage_start_at: (function() {
+            const rawVal = document.getElementById('batt-usage-start').value;
+            if (rawVal) {
+                try { return new Date(rawVal).toISOString(); } catch(e) { return rawVal; }
+            }
+            return id ? undefined : new Date().toISOString();
+        })()
+    };
+
+    console.log("DEBUG saveBattery payload:", body);
+
+    const method = id ? 'PATCH' : 'POST';
+    const url = id ? `/batteries/${id}` : '/batteries/';
+
+    try {
+        const h = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+        const resp = await fetch(`${API_URL}${url}`, { method: method, headers: h, body: JSON.stringify(body) });
+
+        if (resp.ok) {
+            alert(id ? "Cập nhật Battery thành công!" : "Thêm mới Battery thành công!");
+            resetBatteryForm();
+            const filterEl = document.getElementById('battery-mgmt-project-filter');
+            if (filterEl) filterEl.value = projId;
+            renderBatteriesByProject();
+        } else {
+            const errText = await resp.text();
+            console.error("Lỗi lưu Battery:", resp.status, errText);
+            alert("Lỗi lưu Battery: " + resp.status + " - " + errText);
+        }
+    } catch(e) {
+        console.error("DEBUG saveBattery exception:", e);
+        alert("Lỗi kết nối: " + e.message);
+    }
+}
+
+async function deleteBattery(id) {
+    showConfirmModal("Xác nhận xóa Pin lưu trữ", "Bạn có chắc chắn muốn xóa Battery này khỏi hệ thống?", async () => {
+        try {
+            const res = await apiCall(`/batteries/${id}`, 'DELETE');
+            if (res && res.ok === false) {
+                alert("Lỗi xóa: " + (res.error || "Không thể xóa"));
+            } else {
+                alert("Đã xóa Battery thành công!");
+            }
+            resetBatteryForm();
+            renderBatteriesByProject();
+        } catch(err) {
+            console.error("Lỗi khi xóa battery:", err);
+            alert("Lỗi khi xóa battery: " + err.message);
+        }
+    });
+}
+
+function deleteBatteryFromForm() {
+    const id = document.getElementById('batt-id').value;
+    if (id) {
+        deleteBattery(parseInt(id));
+    }
+}
+
+function resetBatteryForm() {
+    const formEl = document.getElementById('form-battery');
+    if (formEl) formEl.classList.add('hidden');
+
+    document.getElementById('batt-id').value = '';
+    document.getElementById('batt-sn').value = '';
+    document.getElementById('batt-index').value = 1;
+    document.getElementById('batt-brand').value = 'Solis';
+    document.getElementById('batt-model').value = 'S6_EH3P';
+    document.getElementById('batt-cap-kwh').value = '';
+    document.getElementById('batt-cap-ah').value = '';
+    document.getElementById('batt-modules-series').value = '';
+    document.getElementById('batt-parallel-count').value = '';
+    document.getElementById('batt-is-active').value = 'true';
+    document.getElementById('batt-usage-start').value = '';
+
+    const filterEl = document.getElementById('battery-mgmt-project-filter');
+    if (filterEl && filterEl.value) {
+        const projSelect = document.getElementById('batt-proj-select');
+        if (projSelect) {
+            projSelect.value = filterEl.value;
+            handleBatteryProjectChange();
+        }
+    }
+
+    const delBtn = document.getElementById('btn-delete-battery');
+    if (delBtn) delBtn.classList.add('hidden');
+    document.getElementById('form-battery-title').innerHTML = '<i class="fas fa-plus-circle"></i> Thêm Battery Mới';
 }
 
 

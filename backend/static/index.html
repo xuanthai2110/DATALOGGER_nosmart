@@ -638,6 +638,139 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- Quản lý Pin lưu trữ (Battery / BMS) -->
+                    <div class="config-card">
+                        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+                            <span><i class="fas fa-car-battery" style="margin-right: 8px; color: var(--primary);"></i> Quản lý Pin lưu trữ (Battery / BMS)</span>
+                            <button class="btn btn-primary btn-sm" onclick="showAddBatteryForm()" style="font-size: 12px; padding: 6px 14px;">
+                                <i class="fas fa-plus"></i> Thêm Battery Mới
+                            </button>
+                        </div>
+                        <div class="input-group">
+                            <label>Chọn dự án để xem Pin lưu trữ</label>
+                            <select id="battery-mgmt-project-filter" onchange="renderBatteriesByProject()">
+                                <option value="">-- Chọn dự án --</option>
+                            </select>
+                        </div>
+                        <div class="table-container" style="margin-bottom: 24px;">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>SN</th>
+                                        <th>Thứ tự</th>
+                                        <th>Hãng & Model</th>
+                                        <th>Dung lượng</th>
+                                        <th>Inverter liên kết</th>
+                                        <th>Trạng thái</th>
+                                        <th>Hành động</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="body-settings-batteries">
+                                    <tr>
+                                        <td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Form Thêm / Sửa Battery -->
+                        <div id="form-battery" class="hidden glass"
+                            style="padding: 20px; border: 1px solid var(--border); margin-bottom: 20px; border-radius: 12px;">
+                            <h3 style="margin-bottom:15px; font-size:16px; color:var(--primary)" id="form-battery-title">
+                                <i class="fas fa-plus-circle"></i> Thêm Battery Mới
+                            </h3>
+                            <input type="hidden" id="batt-id">
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Dự án</label>
+                                    <select id="batt-proj-select" onchange="handleBatteryProjectChange()"></select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Inverter liên kết (Hybrid)</label>
+                                    <select id="batt-inv-select">
+                                        <option value="">-- Chọn Inverter (Tùy chọn) --</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Số Serial (SN) *</label>
+                                    <input type="text" id="batt-sn" placeholder="Nhập số SN (VD: BAT_001...) hoặc để trống tự sinh">
+                                </div>
+                                <div class="input-group">
+                                    <label>Thứ tự Pack (Index)</label>
+                                    <input type="number" id="batt-index" value="1" min="1" max="16">
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Hãng (Brand) *</label>
+                                    <input type="text" id="batt-brand" placeholder="VD: Solis, Pylontech, BYD, LG" value="Solis">
+                                </div>
+                                <div class="input-group">
+                                    <label>Model *</label>
+                                    <input type="text" id="batt-model" placeholder="VD: S6_EH3P, US5000, HVM" value="S6_EH3P">
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Dung lượng danh định (kWh)</label>
+                                    <input type="number" step="0.01" id="batt-cap-kwh" placeholder="VD: 5.12, 10.0">
+                                </div>
+                                <div class="input-group">
+                                    <label>Dung lượng danh định (Ah)</label>
+                                    <input type="number" step="0.1" id="batt-cap-ah" placeholder="VD: 100.0, 50.0">
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Số module nối tiếp (Series)</label>
+                                    <input type="number" id="batt-modules-series" placeholder="VD: 1, 3, 5">
+                                </div>
+                                <div class="input-group">
+                                    <label>Số nhánh song song (Parallel)</label>
+                                    <input type="number" id="batt-parallel-count" placeholder="VD: 1, 2">
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Trạng thái vận hành</label>
+                                    <select id="batt-is-active">
+                                        <option value="true">Hoạt động (Active)</option>
+                                        <option value="false">Ngưng hoạt động (Inactive)</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Bắt đầu chạy (usage_start_at)</label>
+                                    <input type="datetime-local" id="batt-usage-start" step="1">
+                                    <small style="opacity: 0.6; font-size: 11px; margin-top: 4px;">Để trống sẽ tự động lấy thời gian hiện tại</small>
+                                </div>
+                            </div>
+
+                            <div style="display:flex; justify-content: space-between; align-items: center; margin-top: 20px;">
+                                <div style="display:flex; gap:10px;">
+                                    <button class="btn btn-success" onclick="saveBattery()">
+                                        <i class="fas fa-save"></i> LƯU BATTERY
+                                    </button>
+                                    <button class="btn btn-secondary" onclick="resetBatteryForm()">
+                                        <i class="fas fa-times"></i> ĐÓNG
+                                    </button>
+                                </div>
+                                <button class="btn btn-danger hidden" id="btn-delete-battery"
+                                    style="background:rgba(239, 68, 68, 0.15); color:var(--danger); border: 1px solid var(--danger);"
+                                    onclick="deleteBatteryFromForm()">
+                                    <i class="fas fa-trash"></i> XÓA THIẾT BỊ
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Tab content 3: Cấu hình EVN & VPN IPsec -->
