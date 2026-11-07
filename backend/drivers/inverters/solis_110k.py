@@ -2,7 +2,7 @@
 
 import logging
 from typing import Dict, Any
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 logger = logging.getLogger(__name__)
 

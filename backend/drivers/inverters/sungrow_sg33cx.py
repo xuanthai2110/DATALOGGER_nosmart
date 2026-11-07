@@ -1,9 +1,9 @@
 from typing import Dict, Any
 
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 
-class Sungrowsg110cx(BaseDriver):
+class Sungrowsg33cx(BaseDriver):
     def __init__(self, transport, slave_id: int):
         self.transport = transport
         self.slave_id = slave_id
@@ -39,18 +39,6 @@ class Sungrowsg110cx(BaseDriver):
                 {"name": "mppt_2_current", "address": 5013, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "mppt_3_voltage", "address": 5014, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "mppt_3_current", "address": 5015, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_4_voltage", "address": 5114, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_4_current", "address": 5115, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_5_voltage", "address": 5116, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_5_current", "address": 5117, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_6_voltage", "address": 5118, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_6_current", "address": 5119, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_7_voltage", "address": 5120, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_7_current", "address": 5121, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_8_voltage", "address": 5122, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_8_current", "address": 5123, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_9_voltage", "address": 5129, "length": 1, "type": "uint16", "scale": 0.1},
-                {"name": "mppt_9_current", "address": 5130, "length": 1, "type": "uint16", "scale": 0.1},
             ],
             "string": [
                 {
@@ -60,8 +48,10 @@ class Sungrowsg110cx(BaseDriver):
                     "type": "uint16",
                     "scale": 0.01,
                 }
-                for i in range(1, 19)
+                for i in range(1, 7)
             ],
+            # Chua co map thanh ghi stat day du trong repo cho Sungrow.
+            # Giu nhom nay de driver co cung giao dien voi Huawei.
             "stat": [
                 {"name": "temp_c", "address": 5007, "length": 1, "type": "sint16", "scale": 0.1},
                 {"name": "e_daily", "address": 5002, "length": 1, "type": "uint16", "scale": 0.1},
@@ -215,19 +205,19 @@ class Sungrowsg110cx(BaseDriver):
 
         try:
             parsed = self._read_group(self.register_map()["info"])
-            rated_kw = parsed.get("rated_power", 110.0) or 110.0
+            rated_kw = parsed.get("rated_power", 33.0) or 33.0
 
             return {
                 "brand": "Sungrow",
-                "model": "SG110CX",
+                "model": "SG33CX",
                 "serial_number": parsed.get("serial_number", ""),
                 "type_code": parsed.get("type_code"),
                 "capacity_kw": rated_kw,
-                "mppt_count": 9,
+                "mppt_count": 3,
                 "firmware_version": "1.0",
                 "phase_count": 3,
                 "strings_per_mppt": 2,
-                "string_count": 18,
+                "string_count": 6,
                 "rate_dc_kwp": rated_kw,
                 "rate_ac_kw": rated_kw,
                 "is_active": True,
@@ -239,16 +229,16 @@ class Sungrowsg110cx(BaseDriver):
         except Exception:
             return {
                 "brand": "Sungrow",
-                "model": "SG110CX",
+                "model": "SG33CX",
                 "serial_number": "",
-                "capacity_kw": 110.0,
-                "mppt_count": 9,
+                "capacity_kw": 33.0,
+                "mppt_count": 3,
                 "firmware_version": "1.0",
                 "phase_count": 3,
                 "strings_per_mppt": 2,
-                "string_count": 18,
-                "rate_dc_kwp": 110.0,
-                "rate_ac_kw": 110.0,
+                "string_count": 6,
+                "rate_dc_kwp": 33.0,
+                "rate_ac_kw": 33.0,
                 "is_active": False,
                 "slave_id": self.slave_id,
                 "usage_start_at": datetime.now().isoformat(),

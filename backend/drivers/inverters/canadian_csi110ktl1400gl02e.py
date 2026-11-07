@@ -1,7 +1,7 @@
 # drivers/canadian_csi110ktl1400gl02e.py
 
 from typing import Dict, Any
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 
 class Canadiancsi110ktl1400gl02e(BaseDriver):

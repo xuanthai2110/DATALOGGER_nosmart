@@ -20,7 +20,7 @@
 
 from typing import Dict, Any, List
 from datetime import datetime
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 
 class Goodwegw100kgt(BaseDriver):

@@ -102,7 +102,7 @@ def normalize_type_code(tc):
 def get_models():
     try:
         from backend.services.detect_service import SUNGROW_MODEL, HUAWEI_MODEL
-        drivers_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "drivers")
+        drivers_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "drivers", "inverters")
         existing_files = set(os.listdir(drivers_dir))
 
         valid_sungrow = [m["model"] for m in SUNGROW_MODEL if _get_driver_filename("Sungrow", m["model"]) in existing_files]
@@ -274,7 +274,7 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
     if brand and model:
         # Dynamic import: e.g. sungrow_sg110cx.py -> Sungrowsg110cx
         clean_model_mod = model.lower().replace("-", "_").replace(".", "_")
-        module_name = f"backend.drivers.{brand.lower()}_{clean_model_mod}"
+        module_name = f"backend.drivers.inverters.{brand.lower()}_{clean_model_mod}"
         clean_model_class = model.replace("-", "").replace(".", "").lower()
         class_name = f"{brand.capitalize()}{clean_model_class}"
         try:
@@ -287,10 +287,10 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
 
     # Fallback to old behavior
     if driver_name == "Huawei":
-        from backend.drivers.huawei_sun2000_110ktl import Huaweisun2000110ktl
+        from backend.drivers.inverters.huawei_sun2000_110ktl import Huaweisun2000110ktl
         return Huaweisun2000110ktl
     elif driver_name == "Sungrow":
-        from backend.drivers.sungrow_sg110cx import Sungrowsg110cx
+        from backend.drivers.inverters.sungrow_sg110cx import Sungrowsg110cx
         return Sungrowsg110cx
     raise ValueError(f"Unknown driver: {driver_name}")
 

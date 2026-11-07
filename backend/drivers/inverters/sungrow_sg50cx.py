@@ -1,9 +1,9 @@
 from typing import Dict, Any
 
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 
-class Sungrowsg33cx(BaseDriver):
+class Sungrowsg50cx(BaseDriver):
     def __init__(self, transport, slave_id: int):
         self.transport = transport
         self.slave_id = slave_id
@@ -39,6 +39,10 @@ class Sungrowsg33cx(BaseDriver):
                 {"name": "mppt_2_current", "address": 5013, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "mppt_3_voltage", "address": 5014, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "mppt_3_current", "address": 5015, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "mppt_4_voltage", "address": 5114, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "mppt_4_current", "address": 5115, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "mppt_5_voltage", "address": 5116, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "mppt_5_current", "address": 5117, "length": 1, "type": "uint16", "scale": 0.1},
             ],
             "string": [
                 {
@@ -48,7 +52,7 @@ class Sungrowsg33cx(BaseDriver):
                     "type": "uint16",
                     "scale": 0.01,
                 }
-                for i in range(1, 7)
+                for i in range(1, 11)
             ],
             # Chua co map thanh ghi stat day du trong repo cho Sungrow.
             # Giu nhom nay de driver co cung giao dien voi Huawei.
@@ -205,19 +209,19 @@ class Sungrowsg33cx(BaseDriver):
 
         try:
             parsed = self._read_group(self.register_map()["info"])
-            rated_kw = parsed.get("rated_power", 33.0) or 33.0
+            rated_kw = parsed.get("rated_power", 50.0) or 50.0
 
             return {
                 "brand": "Sungrow",
-                "model": "SG33CX",
+                "model": "SG50CX",
                 "serial_number": parsed.get("serial_number", ""),
                 "type_code": parsed.get("type_code"),
                 "capacity_kw": rated_kw,
-                "mppt_count": 3,
+                "mppt_count": 5,
                 "firmware_version": "1.0",
                 "phase_count": 3,
                 "strings_per_mppt": 2,
-                "string_count": 6,
+                "string_count": 10,
                 "rate_dc_kwp": rated_kw,
                 "rate_ac_kw": rated_kw,
                 "is_active": True,
@@ -229,16 +233,16 @@ class Sungrowsg33cx(BaseDriver):
         except Exception:
             return {
                 "brand": "Sungrow",
-                "model": "SG33CX",
+                "model": "SG50CX",
                 "serial_number": "",
-                "capacity_kw": 33.0,
-                "mppt_count": 3,
+                "capacity_kw": 50.0,
+                "mppt_count": 5,
                 "firmware_version": "1.0",
                 "phase_count": 3,
                 "strings_per_mppt": 2,
-                "string_count": 6,
-                "rate_dc_kwp": 33.0,
-                "rate_ac_kw": 33.0,
+                "string_count": 10,
+                "rate_dc_kwp": 50.0,
+                "rate_ac_kw": 50.0,
                 "is_active": False,
                 "slave_id": self.slave_id,
                 "usage_start_at": datetime.now().isoformat(),

@@ -5,7 +5,7 @@ Hỗ trợ đọc dữ liệu tức thời và năng lượng tích lũy qua Mod
 
 import logging
 from typing import Dict, Any, Optional
-from backend.drivers.meter_base import MeterDriverBase
+from backend.drivers.meters.base import MeterDriverBase
 
 logger = logging.getLogger(__name__)
 

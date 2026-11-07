@@ -1,7 +1,7 @@
 # drivers/huawei_sun2000_110ktl.py
 
 from typing import Dict, Any
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 class Huaweisun2000110ktl(BaseDriver):
 

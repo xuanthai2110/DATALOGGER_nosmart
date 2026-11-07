@@ -6,7 +6,7 @@ Tham chiếu: Ezlogger MODBUS Interface Description V1.0, Table 2-9 Smart Meter 
 
 import logging
 from typing import Dict, Any, Optional
-from backend.drivers.meter_base import MeterDriverBase
+from backend.drivers.meters.base import MeterDriverBase
 
 logger = logging.getLogger(__name__)
 

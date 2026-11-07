@@ -1,7 +1,7 @@
 # drivers/solis_110k.py
 
 from typing import Dict, Any
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 class Solis100k(BaseDriver):
 

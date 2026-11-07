@@ -40,7 +40,7 @@
 #   dành cho NON-MT (563 là PacL non-MT). KHÔNG dùng 854 cho GW80KMT.
 
 from typing import Dict, Any
-from backend.drivers.base import BaseDriver
+from backend.drivers.inverters.base import BaseDriver
 
 
 class Goodwegw80kmt(BaseDriver):

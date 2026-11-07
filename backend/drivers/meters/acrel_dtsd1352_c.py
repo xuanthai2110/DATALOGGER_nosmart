@@ -2,7 +2,7 @@
 backend/drivers/acrel_dtsd1352_c.py — Driver thừa kế cho Acrel DTSD1352-C.
 """
 
-from backend.drivers.acrel_dtsd1352 import MeterAcreldtsd1352
+from backend.drivers.meters.acrel_dtsd1352 import MeterAcreldtsd1352
 
 
 class MeterAcreldtsd1352c(MeterAcreldtsd1352):

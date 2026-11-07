@@ -23,7 +23,7 @@ from backend.db_manager import MetadataDB, RealtimeDB
 from backend.services.setup_service import SetupService
 from backend.services.project_service import ProjectService
 from backend.models.project import ProjectCreate, ProjectUpdate
-from backend.drivers.huawei_sun2000110KTL import HuaweiSUN2000
+from backend.drivers.inverters.huawei_sun2000_110ktl import Huaweisun2000110ktl as HuaweiSUN2000
 from backend.communication.modbus_tcp import ModbusTCP
 from backend.core import settings
 

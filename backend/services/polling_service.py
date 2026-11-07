@@ -182,7 +182,7 @@ class PollingService:
         # Sanitize for filename: brand_model.py (Sungrow_SG110CX -> sungrow_sg110cx.py)
         clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
         clean_model = model.lower().replace(" ", "_").replace("-", "_")
-        module_name = f"backend.drivers.{clean_brand}_{clean_model}"
+        module_name = f"backend.drivers.inverters.{clean_brand}_{clean_model}"
         
         # Sanitize for classname: Brandmodel (Sungrow_SG110CX -> Sungrowsg110cx)
         clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
@@ -551,7 +551,7 @@ class PollingService:
         # Mapping: brand_model.py (Acrel_DTSD1352 -> acrel_dtsd1352.py)
         clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
         clean_model = model.lower().replace(" ", "_").replace("-", "_")
-        module_name = f"backend.drivers.{clean_brand}_{clean_model}"
+        module_name = f"backend.drivers.meters.{clean_brand}_{clean_model}"
         
         clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
         class_name = f"Meter{brand.capitalize()}{clean_model_class}"
@@ -563,5 +563,25 @@ class PollingService:
         except (ImportError, AttributeError):
             # Fallback về Base class nếu chưa có driver cụ thể (dùng cho testing)
             logger.warning(f"Meter driver {class_name} not found, using MeterDriverBase")
-            from backend.drivers.meter_base import MeterDriverBase
+            from backend.drivers.meters.base import MeterDriverBase
             return MeterDriverBase(transport, slave_id=slave_id)
+
+    def _get_battery_driver(self, brand: str, transport, slave_id: int, model: str):
+        """Tải driver cho Pin lưu trữ (Battery / BMS)."""
+        if not brand or not model:
+            return None
+        
+        clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
+        clean_model = model.lower().replace(" ", "_").replace("-", "_")
+        module_name = f"backend.drivers.batteries.{clean_brand}_{clean_model}"
+        
+        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
+        class_name = f"Battery{brand.capitalize()}{clean_model_class}"
+        
+        try:
+            module = importlib.import_module(module_name)
+            driver_class = getattr(module, class_name)
+            return driver_class(transport, slave_id=slave_id)
+        except (ImportError, AttributeError):
+            logger.debug(f"Battery driver {class_name} not found in {module_name}")
+            return None
