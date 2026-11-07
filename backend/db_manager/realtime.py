@@ -139,6 +139,8 @@ class RealtimeDB(BaseDB):
                 created_at TEXT
             );
             """)
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batt_rt_proj_time ON battery_realtime (project_id, created_at DESC);")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batt_rt_serial ON battery_realtime (serial_number, created_at DESC);")
 
 
             # Control Schedules
@@ -207,6 +209,20 @@ class RealtimeDB(BaseDB):
                 conn.execute("ALTER TABLE inverter_ac_realtime ADD COLUMN delta_E_monthly REAL DEFAULT 0")
                 if "denta_E_monthly" in cols_ac:
                     conn.execute("UPDATE inverter_ac_realtime SET delta_E_monthly = denta_E_monthly")
+
+            # --- Migration: battery_realtime ---
+            cols_batt = {row[1] for row in conn.execute("PRAGMA table_info(battery_realtime)").fetchall()}
+            if cols_batt:
+                if "cycle_count" not in cols_batt:
+                    conn.execute("ALTER TABLE battery_realtime ADD COLUMN cycle_count REAL")
+                if "bms_max_charge_i" not in cols_batt:
+                    conn.execute("ALTER TABLE battery_realtime ADD COLUMN bms_max_charge_i REAL")
+                if "bms_max_discharge_i" not in cols_batt:
+                    conn.execute("ALTER TABLE battery_realtime ADD COLUMN bms_max_discharge_i REAL")
+                if "bms_discharge_volt_limit" not in cols_batt:
+                    conn.execute("ALTER TABLE battery_realtime ADD COLUMN bms_discharge_volt_limit REAL")
+                if "bms_state" not in cols_batt:
+                    conn.execute("ALTER TABLE battery_realtime ADD COLUMN bms_state TEXT")
 
 
     # --- Outbox API ---

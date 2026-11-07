@@ -31,6 +31,7 @@ from backend.api.sync_api import router as sync_router
 from backend.api.schedule_api import router as schedule_router
 from backend.api.account_api import router as account_router
 from backend.api.meter_api import router as meter_router
+from backend.api.battery_api import router as battery_router
 from backend.api.evn_api import router as evn_router
 from backend.api.network_api import router as network_router
 from backend.api.zero_export_api import router as zero_export_router
@@ -57,6 +58,7 @@ app.include_router(sync_router, dependencies=[Depends(get_current_user_id)])
 app.include_router(schedule_router, dependencies=[Depends(get_current_user_id)])
 app.include_router(account_router, prefix="/api/server-accounts", dependencies=[Depends(get_current_user_id)])
 app.include_router(meter_router, prefix="/api/meters", dependencies=[Depends(get_current_user_id)])
+app.include_router(battery_router, prefix="/api/batteries", dependencies=[Depends(get_current_user_id)])
 app.include_router(evn_router, prefix="/api/evn", dependencies=[Depends(get_current_user_id)])
 app.include_router(network_router, prefix="/api/network", dependencies=[Depends(get_current_user_id)])
 app.include_router(zero_export_router, prefix="/api/zero-export", dependencies=[Depends(get_current_user_id)])

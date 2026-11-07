@@ -8,6 +8,7 @@ from .base_db import BaseDB, to_dataclass
 from backend.models.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from backend.models.inverter import InverterCreate, InverterResponse, InverterUpdate
 from backend.models.meter import MeterCreate, MeterResponse, MeterUpdate
+from backend.models.battery import BatteryCreate, BatteryResponse, BatteryUpdate
 from backend.models.user import UserCreate, UserResponse
 from backend.models.comm import CommConfig
 from backend.models.server_account import (
@@ -200,6 +201,38 @@ class MetadataDB(BaseDB):
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )''')
 
+            # Batteries table
+            cursor.execute('''CREATE TABLE IF NOT EXISTS batteries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER,
+                inverter_id INTEGER,
+                project_request_id INTEGER,
+                battery_index INTEGER,
+                serial_number TEXT UNIQUE NOT NULL,
+                brand TEXT NOT NULL,
+                model TEXT NOT NULL,
+                capacity_kwh REAL,
+                capacity_ah REAL,
+                num_parallel_connections INTEGER,
+                cells_per_module INTEGER,
+                modules_in_series INTEGER,
+                is_active BOOLEAN DEFAULT 1,
+                replaced_by_id INTEGER,
+                usage_start_at TEXT,
+                usage_end_at TEXT,
+                server_id INTEGER,
+                server_request_id INTEGER,
+                sync_status TEXT DEFAULT 'pending',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (project_id) REFERENCES projects(id),
+                FOREIGN KEY (inverter_id) REFERENCES inverters(id),
+                FOREIGN KEY (replaced_by_id) REFERENCES batteries(id)
+            )''')
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_proj ON batteries(project_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_inv ON batteries(inverter_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_serial ON batteries(serial_number)")
+
             # Migration: Add EVN columns to projects if not exist
             self._ensure_column(conn, "projects", "evn_slave_id", "evn_slave_id INTEGER DEFAULT 1")
             self._ensure_column(conn, "projects", "evn_project_id", "evn_project_id INTEGER")
@@ -215,6 +248,13 @@ class MetadataDB(BaseDB):
             self._ensure_column(conn, "meters", "location", "location TEXT DEFAULT 'GRID'")
             self._ensure_column(conn, "meters", "ct_direct", "ct_direct TEXT DEFAULT 'GRID_TO_LOAD'")
             self._ensure_column(conn, "meters", "created_at", "created_at DATETIME")
+            self._ensure_column(conn, "batteries", "inverter_id", "inverter_id INTEGER")
+            self._ensure_column(conn, "batteries", "project_request_id", "project_request_id INTEGER")
+            self._ensure_column(conn, "batteries", "server_id", "server_id INTEGER")
+            self._ensure_column(conn, "batteries", "server_request_id", "server_request_id INTEGER")
+            self._ensure_column(conn, "batteries", "sync_status", "sync_status TEXT DEFAULT 'pending'")
+            self._ensure_column(conn, "batteries", "created_at", "created_at DATETIME DEFAULT CURRENT_TIMESTAMP")
+            self._ensure_column(conn, "batteries", "updated_at", "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP")
             
             # Update existing projects to use account 1 if server_account_id is NULL
             cursor.execute("UPDATE projects SET server_account_id = 1 WHERE server_account_id IS NULL")
@@ -326,6 +366,7 @@ class MetadataDB(BaseDB):
 
     def delete_project(self, project_id: int):
         with self._connect() as conn:
+            conn.execute("DELETE FROM batteries WHERE project_id=?", (project_id,))
             conn.execute("DELETE FROM meters WHERE project_id=?", (project_id,))
             conn.execute("DELETE FROM inverters WHERE project_id=?", (project_id,))
             conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
@@ -406,6 +447,7 @@ class MetadataDB(BaseDB):
 
     def delete_inverter(self, inverter_id: int):
         with self._connect() as conn:
+            conn.execute("UPDATE batteries SET inverter_id = NULL WHERE inverter_id=?", (inverter_id,))
             conn.execute("DELETE FROM inverters WHERE id=?", (inverter_id,))
             conn.commit()
 
@@ -609,6 +651,109 @@ class MetadataDB(BaseDB):
     def delete_meter(self, meter_id: int):
         with self._connect() as conn:
             conn.execute("DELETE FROM meters WHERE id=?", (meter_id,))
+            conn.commit()
+
+    # --- Battery API ---
+    def get_battery_by_id(self, battery_id: int) -> Optional[BatteryResponse]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM batteries WHERE id=?", (battery_id,)).fetchone()
+            return to_dataclass(BatteryResponse, row)
+
+    def get_battery_by_serial(self, serial: str) -> Optional[BatteryResponse]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM batteries WHERE serial_number=?", (serial,)).fetchone()
+            return to_dataclass(BatteryResponse, row)
+
+    def get_batteries_by_project(self, project_id: int) -> List[BatteryResponse]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM batteries WHERE project_id=? ORDER BY id ASC", (project_id,)).fetchall()
+            return [to_dataclass(BatteryResponse, r) for r in rows]
+
+    def get_batteries_by_inverter(self, inverter_id: int) -> List[BatteryResponse]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM batteries WHERE inverter_id=? ORDER BY id ASC", (inverter_id,)).fetchall()
+            return [to_dataclass(BatteryResponse, r) for r in rows]
+
+    def get_all_batteries(self) -> List[BatteryResponse]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM batteries ORDER BY id ASC").fetchall()
+            return [to_dataclass(BatteryResponse, r) for r in rows]
+
+    def post_battery(self, data: BatteryCreate) -> int:
+        data_dict = asdict(data)
+        now_str = datetime.now().isoformat()
+        if not data_dict.get("created_at"):
+            data_dict["created_at"] = now_str
+        if not data_dict.get("updated_at"):
+            data_dict["updated_at"] = now_str
+        with self._connect() as conn:
+            keys = [k for k, v in data_dict.items() if v is not None]
+            placeholders = ["?" for _ in keys]
+            values = [data_dict[k] for k in keys]
+            cursor = conn.execute(f"INSERT INTO batteries ({', '.join(keys)}) VALUES ({', '.join(placeholders)})", tuple(values))
+            conn.commit()
+            return cursor.lastrowid
+
+    def upsert_battery(self, data: BatteryCreate) -> BatteryResponse:
+        data_dict = asdict(data)
+        serial = data_dict.get("serial_number")
+        now_str = datetime.now().isoformat()
+        data_dict["updated_at"] = now_str
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            row = conn.execute("SELECT id FROM batteries WHERE serial_number=?", (serial,)).fetchone()
+            if row:
+                battery_id = row["id"]
+                fields = []
+                values = []
+                for k, v in data_dict.items():
+                    if k != "serial_number" and v is not None:
+                        fields.append(f"{k} = ?")
+                        values.append(v)
+                if fields:
+                    values.append(battery_id)
+                    cursor.execute(f"UPDATE batteries SET {', '.join(fields)} WHERE id=?", tuple(values))
+                final_id = battery_id
+            else:
+                if not data_dict.get("created_at"):
+                    data_dict["created_at"] = now_str
+                keys = [k for k, v in data_dict.items() if v is not None]
+                placeholders = ["?" for _ in keys]
+                values = [data_dict[k] for k in keys]
+                cursor.execute(f"INSERT INTO batteries ({', '.join(keys)}) VALUES ({', '.join(placeholders)})", tuple(values))
+                final_id = cursor.lastrowid
+            conn.commit()
+            row = conn.execute("SELECT * FROM batteries WHERE id=?", (final_id,)).fetchone()
+            return to_dataclass(BatteryResponse, row)
+
+    def patch_battery(self, battery_id: int, data: BatteryUpdate):
+        data_dict = asdict(data)
+        now_str = datetime.now().isoformat()
+        data_dict["updated_at"] = now_str
+        fields = [f"{k} = ?" for k, v in data_dict.items() if v is not None]
+        values = [v for v in data_dict.values() if v is not None]
+        if not fields: return
+        values.append(battery_id)
+        with self._connect() as conn:
+            conn.execute(f"UPDATE batteries SET {', '.join(fields)} WHERE id=?", tuple(values))
+            conn.commit()
+
+    def update_battery_sync(self, battery_id: int, server_id: Optional[int] = None, server_request_id: Optional[int] = None, status: str = 'pending'):
+        now_str = datetime.now().isoformat()
+        with self._connect() as conn:
+            conn.execute("""
+                UPDATE batteries 
+                SET server_id = COALESCE(?, server_id), 
+                    server_request_id = COALESCE(?, server_request_id),
+                    sync_status = ?,
+                    updated_at = ?
+                WHERE id = ?
+            """, (server_id, server_request_id, status, now_str, battery_id))
+            conn.commit()
+
+    def delete_battery(self, battery_id: int):
+        with self._connect() as conn:
+            conn.execute("DELETE FROM batteries WHERE id=?", (battery_id,))
             conn.commit()
 
     # --- EVN Project Mapping ---
