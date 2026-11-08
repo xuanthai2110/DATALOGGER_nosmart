@@ -373,13 +373,6 @@ class Soliss6eh3p(BaseDriver):
 
 
 
-class Soliss6eh3p999k10nvydh(Soliss6eh3p):
-    """Driver chuyên biệt cho Solis S6-EH3P(9.9-10)K-NV-YD-H (Hybrid 10kW)."""
-    def __init__(self, transport, slave_id: int = 1):
-        super().__init__(transport, slave_id=slave_id)
-        self.model = "S6_EH3P99_9K10_NV_YD_H"
-
-
 class Soliss6eh3p10k(Soliss6eh3p):
     """Driver chuyên biệt cho Solis S6-EH3P10K."""
     def __init__(self, transport, slave_id: int = 1):
@@ -390,8 +383,6 @@ class Soliss6eh3p10k(Soliss6eh3p):
 # Aliases để hệ thống nạp động tự nhận dạng
 Soliss6_eh3p = Soliss6eh3p
 Soliss6_eh3p10k = Soliss6eh3p10k
-Soliss6_eh3p99_9k10_nv_yd_h = Soliss6eh3p999k10nvydh
-Soliss6_eh3p999k10nvydh = Soliss6eh3p999k10nvydh
-SolisS6_EH3P99_9K10_NV_YD_H = Soliss6eh3p999k10nvydh
+Soliss6eh3p10k = Soliss6eh3p10k
 SolisS6EH3P = Soliss6eh3p
 Solis_S6_EH3P = Soliss6eh3p

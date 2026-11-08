@@ -35,7 +35,9 @@ function getLocalModelSpecs(brand, model, cap) {
             specs = { mppt_count: 6, strings_per_mppt: 2, string_count: 12, rate_ac_kw: 60.0, rate_dc_kwp: 72.0, phase_count: 3, firmware_version: "V1.0" };
         }
     } else if (b.includes("solis")) {
-        if (m.includes("S6") || m.includes("EH3P") || m.includes("HYBRID")) {
+        if (m.includes("99_9") || m.includes("99.9") || m.includes("99K") || m.includes("NV_YD_H")) {
+            specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 99.9, rate_dc_kwp: 200.0, phase_count: 3, firmware_version: "V1.0" };
+        } else if (m.includes("S6") || m.includes("EH3P") || m.includes("HYBRID")) {
             specs = { mppt_count: 4, strings_per_mppt: 1, string_count: 4, rate_ac_kw: c > 0 ? c : 10.0, rate_dc_kwp: c > 0 ? (c * 1.5).toFixed(1) : 15.0, phase_count: 3, firmware_version: "V1.0" };
         } else {
             specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: c || 100.0, rate_dc_kwp: c || 100.0, phase_count: 3, firmware_version: "V1.0" };

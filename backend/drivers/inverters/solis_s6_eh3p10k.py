@@ -5,7 +5,7 @@ Chuyển tiếp tới backend.drivers.inverters.solis_s6_eh3p.
 from backend.drivers.inverters.solis_s6_eh3p import (
     Soliss6eh3p,
     Soliss6eh3p10k,
-    Soliss6eh3p999k10nvydh,
+    Soliss6_eh3p10k,
 )
 
-__all__ = ["Soliss6eh3p", "Soliss6eh3p10k", "Soliss6eh3p999k10nvydh"]
+__all__ = ["Soliss6eh3p", "Soliss6eh3p10k", "Soliss6_eh3p10k"]

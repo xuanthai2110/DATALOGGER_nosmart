@@ -213,6 +213,6 @@ SOLIS_MODEL = [
     {"model": "110K", "type_code": "0", "mppt": 10, "string_mppt": "2", "p_dc": 110.0, "p_ac": 110.0},
     {"model": "S6_EH3P", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
     {"model": "S6_EH3P10K", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
-    {"model": "S6_EH3P99_9K10_NV_YD_H", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
+    {"model": "S6_EH3P99_9K10_NV_YD_H", "type_code": "0", "mppt": 10, "string_mppt": "2", "p_dc": 200.0, "p_ac": 99.9},
 ]
    
