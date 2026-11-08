@@ -1402,6 +1402,10 @@ async function startInverterScan() {
 
         brand = "Solis"; model = "S6_EH3P"; driverName = "Solis";
 
+    } else if (selectedDriverTemplate === "solis_s6_eh3p99_9k10_nv_yd_h") {
+
+        brand = "Solis"; model = "S6_EH3P99_9K10_NV_YD_H"; driverName = "solis_s6_eh3p99_9k10_nv_yd_h";
+
     } else if (selectedDriverTemplate === "canadian_csi110KTL1400GL02E") {
 
         brand = "Canadian"; model = "csi110KTL1400GL02E"; driverName = "Canadian";
