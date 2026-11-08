@@ -361,7 +361,22 @@ class Soliss6eh3p(BaseDriver):
             logger.error(f"[Solis S6] write_power_limit_percent failed: {e}")
             return False
 
+    def set_power_kw(self, kw: float) -> bool:
+        """Alias tương thích cho ControlService và ZeroExportService."""
+        return self.write_power_limit_kw(kw)
+
+    def reset_power_limit(self) -> bool:
+        """Hủy giới hạn công suất, trả Inverter về chế độ hoạt động bình thường 100%."""
+        p_ok = self.write_power_limit_percent(100.0)
+        e_ok = self.enable_power_limit(False)
+        return p_ok or e_ok
+
 
 # Aliases để hệ thống nạp động tự nhận dạng
+Soliss6_eh3p = Soliss6eh3p
+Soliss6_eh3p10k = Soliss6eh3p
+Soliss6_eh3p99_9k10_nv_yd_h = Soliss6eh3p
 Soliss6eh3p10k = Soliss6eh3p
 Soliss6eh3p999k10nvydh = Soliss6eh3p
+SolisS6EH3P = Soliss6eh3p
+Solis_S6_EH3P = Soliss6eh3p

@@ -35,7 +35,11 @@ function getLocalModelSpecs(brand, model, cap) {
             specs = { mppt_count: 6, strings_per_mppt: 2, string_count: 12, rate_ac_kw: 60.0, rate_dc_kwp: 72.0, phase_count: 3, firmware_version: "V1.0" };
         }
     } else if (b.includes("solis")) {
-        specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: c || 100.0, rate_dc_kwp: c || 100.0, phase_count: 3, firmware_version: "V1.0" };
+        if (m.includes("S6") || m.includes("EH3P") || m.includes("HYBRID")) {
+            specs = { mppt_count: 4, strings_per_mppt: 1, string_count: 4, rate_ac_kw: c > 0 ? c : 10.0, rate_dc_kwp: c > 0 ? (c * 1.5).toFixed(1) : 15.0, phase_count: 3, firmware_version: "V1.0" };
+        } else {
+            specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: c || 100.0, rate_dc_kwp: c || 100.0, phase_count: 3, firmware_version: "V1.0" };
+        }
     }
     return specs;
 }
@@ -132,7 +136,7 @@ async function loadSettings() {
 
         const commOptions = ['<option value="">-- Chọn truyền thông --</option>', ...settingsComms.map(c => `<option value="${c.id}">${getCommLabel(c)}</option>`)].join('');
 
-        const commDropdownIds = ['inv-comm-select', 'meter-comm-select', 'inv-scan-comm-select'];
+        const commDropdownIds = ['inv-comm-select', 'meter-comm-select', 'inv-scan-comm-select', 'batt-comm-select'];
 
 
 
@@ -1394,6 +1398,10 @@ async function startInverterScan() {
 
         brand = "Solis"; model = "110K"; driverName = "Solis";
 
+    } else if (selectedDriverTemplate === "solis_s6_eh3p") {
+
+        brand = "Solis"; model = "S6_EH3P"; driverName = "Solis";
+
     } else if (selectedDriverTemplate === "canadian_csi110KTL1400GL02E") {
 
         brand = "Canadian"; model = "csi110KTL1400GL02E"; driverName = "Canadian";
@@ -1982,6 +1990,10 @@ function handleMeterDriverChange() {
 
         brand = "Goodwe"; model = "DG_M330";
 
+    } else if (selectedDriver === "solis_s6_meter") {
+
+        brand = "Solis"; model = "S6_EH3P_Meter";
+
     } else if (selectedDriver === "chint_dtsu666") {
 
         brand = "Chint"; model = "DTSU666";
@@ -2190,6 +2202,10 @@ function editMeter(m) {
 
         driverVal = "goodwe_dg_m330";
 
+    } else if (brandLower.includes("solis") && (modelLower.includes("s6") || modelLower.includes("eh3p") || modelLower.includes("meter"))) {
+
+        driverVal = "solis_s6_meter";
+
     } else if (brandLower.includes("chint") && modelLower.includes("dtsu666")) {
 
         driverVal = "chint_dtsu666";
@@ -2323,7 +2339,7 @@ async function renderBatteriesByProject() {
         settingsBatteries = data || [];
 
         if (settingsBatteries.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; opacity:0.5;">Dự án này chưa có Pin lưu trữ (Battery) nào.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; opacity:0.5;">Dự án này chưa có Pin lưu trữ (Battery) nào.</td></tr>';
         } else {
             tbody.innerHTML = settingsBatteries.map(b => {
                 const isActive = b.is_active === true || b.is_active === 1 || b.is_active === "true";
@@ -2342,6 +2358,14 @@ async function renderBatteriesByProject() {
                     }
                 }
 
+                // Tìm Cổng COM tương ứng nếu có
+                let commLabel = '<span style="opacity:0.5;">--</span>';
+                if (b.comm_id) {
+                    const comm = settingsComms.find(c => String(c.id) === String(b.comm_id));
+                    commLabel = comm ? getCommLabel(comm) : `COM #${b.comm_id}`;
+                }
+                const slaveLabel = (b.slave_id !== null && b.slave_id !== undefined) ? `<span style="font-weight:600;">${b.slave_id}</span>` : '--';
+
                 const capParts = [];
                 if (b.capacity_kwh != null) capParts.push(`${b.capacity_kwh} kWh`);
                 if (b.capacity_ah != null) capParts.push(`${b.capacity_ah} Ah`);
@@ -2353,6 +2377,8 @@ async function renderBatteriesByProject() {
                         <td><span style="padding: 2px 8px; border-radius: 4px; font-size: 11px; background: rgba(147, 51, 234, 0.15); color: #a855f7;">Pack #${b.battery_index || 1}</span></td>
                         <td>${b.brand || ''} ${b.model || ''}</td>
                         <td>${capStr}</td>
+                        <td>${commLabel}</td>
+                        <td>${slaveLabel}</td>
                         <td>${invLabel}</td>
                         <td>${statusBadge}</td>
                         <td class="action-btns">
@@ -2365,7 +2391,7 @@ async function renderBatteriesByProject() {
         }
     } catch(err) {
         console.error("Lỗi khi tải danh sách battery:", err);
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--danger);">Lỗi tải danh sách pin lưu trữ.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--danger);">Lỗi tải danh sách pin lưu trữ.</td></tr>';
     }
 }
 
@@ -2425,6 +2451,9 @@ function editBattery(b) {
     document.getElementById('batt-proj-select').value = b.project_id || '';
     handleBatteryProjectChange(b.inverter_id);
 
+    document.getElementById('batt-comm-select').value = b.comm_id || '';
+    document.getElementById('batt-slave').value = (b.slave_id !== null && b.slave_id !== undefined) ? b.slave_id : 1;
+
     document.getElementById('batt-sn').value = b.serial_number || '';
     document.getElementById('batt-index').value = b.battery_index || 1;
     document.getElementById('batt-brand').value = b.brand || 'Solis';
@@ -2461,6 +2490,10 @@ async function saveBattery() {
     const projId = parseInt(document.getElementById('batt-proj-select').value);
     const invIdVal = document.getElementById('batt-inv-select').value;
     const invId = invIdVal ? parseInt(invIdVal) : null;
+    const commIdVal = document.getElementById('batt-comm-select').value;
+    const commId = commIdVal ? parseInt(commIdVal) : null;
+    const slaveIdVal = document.getElementById('batt-slave').value;
+    const slaveId = (slaveIdVal !== "" && !isNaN(parseInt(slaveIdVal))) ? parseInt(slaveIdVal) : 1;
 
     if (!projId || isNaN(projId)) {
         return alert("Vui lòng chọn Dự án cho Battery!");
@@ -2483,6 +2516,8 @@ async function saveBattery() {
     const body = {
         project_id: projId,
         inverter_id: invId,
+        comm_id: commId,
+        slave_id: slaveId,
         serial_number: sn,
         battery_index: battIndex,
         brand: brand,
@@ -2557,6 +2592,8 @@ function resetBatteryForm() {
     if (formEl) formEl.classList.add('hidden');
 
     document.getElementById('batt-id').value = '';
+    document.getElementById('batt-comm-select').value = '';
+    document.getElementById('batt-slave').value = 1;
     document.getElementById('batt-sn').value = '';
     document.getElementById('batt-index').value = 1;
     document.getElementById('batt-brand').value = 'Solis';

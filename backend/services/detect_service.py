@@ -207,4 +207,12 @@ GOODWE_MODEL = [
     {"model": "GW80KMT", "type_code": "0", "mppt": 4, "string_mppt": "4", "p_dc": 80.0, "p_ac": 80.0},
     {"model": "GW100K-GT", "type_code": "0", "mppt": 8, "string_mppt": "2", "p_dc": 100.0, "p_ac": 100.0},
     {"model": "GW150K-GT-G10", "type_code": "0", "mppt": 10, "string_mppt": "2", "p_dc": 150.0, "p_ac": 150.0},
-]   
+]
+
+SOLIS_MODEL = [
+    {"model": "110K", "type_code": "0", "mppt": 10, "string_mppt": "2", "p_dc": 110.0, "p_ac": 110.0},
+    {"model": "S6_EH3P", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
+    {"model": "S6_EH3P10K", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
+    {"model": "S6_EH3P99_9K10_NV_YD_H", "type_code": "0", "mppt": 4, "string_mppt": "1", "p_dc": 15.0, "p_ac": 10.0},
+]
+   

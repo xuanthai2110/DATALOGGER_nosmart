@@ -279,13 +279,25 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
         clean_model_mod = model.lower().replace("-", "_").replace(".", "_")
         module_name = f"backend.drivers.inverters.{brand.lower()}_{clean_model_mod}"
         clean_model_class = model.replace("-", "").replace(".", "").lower()
-        class_name = f"{brand.capitalize()}{clean_model_class}"
+        candidates = [
+            f"{brand.capitalize()}{clean_model_class}",
+            f"{brand.capitalize()}{clean_model_class.replace('_', '')}",
+            f"{brand.upper()}{clean_model_class.replace('_', '')}",
+            f"{brand.capitalize()}_{model}",
+        ]
         try:
             module = importlib.import_module(module_name)
-            return getattr(module, class_name)
+            for c_name in candidates:
+                if hasattr(module, c_name):
+                    return getattr(module, c_name)
+            # Quét các class kế thừa BaseDriver trong module
+            from backend.drivers.inverters.base import BaseDriver
+            for attr_name in dir(module):
+                attr = getattr(module, attr_name)
+                if isinstance(attr, type) and issubclass(attr, BaseDriver) and attr is not BaseDriver:
+                    return attr
         except Exception as e:
-            logger.error(f"Cannot load dynamic driver {module_name}.{class_name}: {e}")
-            # Fallback will raise error below if we can't load it
+            logger.error(f"Cannot load dynamic driver {module_name}: {e}")
             raise ValueError(f"Driver logic class not found for {brand} {model}")
 
     # Fallback to old behavior
@@ -295,6 +307,15 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
     elif driver_name == "Sungrow":
         from backend.drivers.inverters.sungrow_sg110cx import Sungrowsg110cx
         return Sungrowsg110cx
+    elif driver_name == "Solis":
+        from backend.drivers.inverters.solis_s6_eh3p import Soliss6eh3p
+        return Soliss6eh3p
+    elif driver_name == "Canadian":
+        from backend.drivers.inverters.canadian_csi110KTL1400GL02E import Canadiancsi110KTL1400GL02E
+        return Canadiancsi110KTL1400GL02E
+    elif driver_name == "GoodWe":
+        from backend.drivers.inverters.goodwe_gw80kmt import Goodwegw80kmt
+        return Goodwegw80kmt
     raise ValueError(f"Unknown driver: {driver_name}")
 
 def _get_transport(comm: dict):
@@ -347,13 +368,15 @@ def background_scan(comm: dict):
     detect_info = None
     if brand_selected and model_selected:
         try:
-            from backend.services.detect_service import SUNGROW_MODEL, HUAWEI_MODEL, GOODWE_MODEL
+            from backend.services.detect_service import SUNGROW_MODEL, HUAWEI_MODEL, GOODWE_MODEL, SOLIS_MODEL
             if brand_selected.lower() == "sungrow":
                 detect_info = next((m for m in SUNGROW_MODEL if m["model"] == model_selected), None)
             elif brand_selected.lower() == "huawei":
                 detect_info = next((m for m in HUAWEI_MODEL if m["model"] == model_selected), None)
             elif brand_selected.lower() == "goodwe":
                 detect_info = next((m for m in GOODWE_MODEL if m["model"] == model_selected), None)
+            elif brand_selected.lower() == "solis":
+                detect_info = next((m for m in SOLIS_MODEL if m["model"] == model_selected), None)
         except Exception as e:
             logger.error(f"Error loading models from detect_service: {e}")
 

@@ -158,10 +158,20 @@ class PollingService:
                 meters = self.project_svc.get_meters_by_project(project.id)
                 active_meters = [m for m in meters if m.is_active]
 
+                # Lấy danh sách pin lưu trữ (Batteries) của project
+                batteries = []
+                if hasattr(self.project_svc, "get_batteries_by_project"):
+                    try:
+                        all_batt = self.project_svc.get_batteries_by_project(project.id)
+                        batteries = [b for b in all_batt if getattr(b, "is_active", True)]
+                    except Exception as e:
+                        logger.debug(f"[PollingService] Could not fetch batteries for project {project.id}: {e}")
+
                 new_cache.append({
                     "project": project,
                     "inverters": active_inverters,
-                    "meters": active_meters
+                    "meters": active_meters,
+                    "batteries": batteries
                 })
             
             self._config_cache = new_cache
@@ -485,6 +495,61 @@ class PollingService:
                 self.grid_load_service.process_project(project_id)
             except Exception as e:
                 logger.error(f"[PollingService] Error calculating grid/load for project {project_id}: {e}")
+
+    def poll_batteries(self, project_id: int, batteries: List[Any]):
+        """Đọc dữ liệu từ Pin lưu trữ (Battery / BMS) và lưu vào CacheDB."""
+        if not batteries:
+            return
+
+        for b in batteries:
+            # Xác định cổng truyền thông và slave_id từ Inverter liên kết
+            comm_id = None
+            slave_id = 1
+            if getattr(b, "inverter_id", None):
+                inv = self.project_svc.metadata_db.get_inverter_by_id(b.inverter_id)
+                if inv:
+                    comm_id = inv.comm_id
+                    slave_id = inv.slave_id
+
+            # Fallback nếu không gắn inverter_id: tìm inverter active đầu tiên trong project
+            if not comm_id:
+                all_invs = self.project_svc.get_inverters_by_project(project_id)
+                if all_invs:
+                    comm_id = all_invs[0].comm_id
+                    slave_id = all_invs[0].slave_id
+
+            if not comm_id:
+                continue
+
+            # Kiểm tra xem cổng truyền thông có đang bị quét tự động không
+            is_scanning = self.project_svc.metadata_db.get_setting(f"scanning_comm_{comm_id}", "false") == "true"
+            if is_scanning:
+                logger.info(f"[PollingService] Battery {b.id} (comm_id={comm_id}) is busy due to scanning. Skipping.")
+                continue
+
+            comm_config = self.project_svc.metadata_db.get_comm_id(comm_id)
+            if comm_config and not getattr(comm_config, "is_master", True):
+                continue
+
+            try:
+                transport = self._get_transport(comm_id)
+                driver = self._get_battery_driver(b.brand, transport, slave_id, b.model)
+                if not driver:
+                    continue
+
+                with transport.arbiter.operation("polling_battery"):
+                    raw_data = driver.read_all()
+
+                if not raw_data:
+                    logger.warning(f"Battery {b.id} (SN: {b.serial_number}) failed to respond.")
+                    continue
+
+                # Lưu vào CacheDB
+                self.cache_db.upsert_battery_cache(b.serial_number, project_id, raw_data)
+                logger.info(f"Poll & Cache Success - Battery {b.id} ({b.serial_number})")
+
+            except Exception as e:
+                logger.error(f"Error polling battery {b.id}: {e}")
 
     def scan_meters(
         self, 

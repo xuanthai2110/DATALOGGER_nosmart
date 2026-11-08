@@ -501,6 +501,7 @@
                                     <option value="sungrow_sg50cx">Sungrow SG50CX</option>
                                     <option value="sungrow_sg110cx">Sungrow SG110CX</option>
                                     <option value="solis_110k">Solis 110K</option>
+                                    <option value="solis_s6_eh3p">Solis S6-EH3P (Hybrid)</option>
                                     <option value="canadian_csi110KTL1400GL02E">Canadian CSI-110KTL</option>
                                     <option value="goodwe_gw80kmt">GoodWe GW80KMT</option>
                                     <option value="goodwe_gw100k_gt">GoodWe GW100K-GT</option>
@@ -586,6 +587,7 @@
                                     <label>Chọn Driver Meter</label>
                                     <select id="meter-driver-select" onchange="handleMeterDriverChange()">
                                         <option value="goodwe_dg_m330" data-brand="Goodwe" data-model="DG_M330">Goodwe DG_M330</option>
+                                        <option value="solis_s6_meter" data-brand="Solis" data-model="S6_EH3P_Meter">Solis S6 Hybrid Internal Meter</option>
                                         <option value="chint_dtsu666">Chint DTSU666</option>
                                         <option value="chint_dssu666">Chint DSSU666</option>
                                         <option value="acrel_dtsd1352-c">Acrel DTSD1352-C</option>
@@ -661,6 +663,8 @@
                                         <th>Thứ tự</th>
                                         <th>Hãng & Model</th>
                                         <th>Dung lượng</th>
+                                        <th>Cổng COM</th>
+                                        <th>Slave ID</th>
                                         <th>Inverter liên kết</th>
                                         <th>Trạng thái</th>
                                         <th>Hành động</th>
@@ -668,7 +672,7 @@
                                 </thead>
                                 <tbody id="body-settings-batteries">
                                     <tr>
-                                        <td colspan="7" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td>
+                                        <td colspan="9" style="text-align:center; opacity:0.5;">Vui lòng chọn dự án...</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -692,6 +696,19 @@
                                     <select id="batt-inv-select">
                                         <option value="">-- Chọn Inverter (Tùy chọn) --</option>
                                     </select>
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Cổng truyền thông (COM / RS485)</label>
+                                    <select id="batt-comm-select">
+                                        <option value="">-- Chọn cổng COM (Tùy chọn) --</option>
+                                    </select>
+                                </div>
+                                <div class="input-group">
+                                    <label>Địa chỉ Modbus (Slave ID)</label>
+                                    <input type="number" id="batt-slave" placeholder="VD: 1, 2" value="1" min="1" max="247">
                                 </div>
                             </div>
 

@@ -64,6 +64,7 @@ class PollingWorker(threading.Thread):
                     project = item["project"]
                     inverters = item["inverters"]
                     meters = item.get("meters", [])
+                    batteries = item.get("batteries", [])
                     
                     # 2. Quét dữ liệu Modbus theo Lô (Batch)
                     batch = self.service.poll_project_batch(project.id, inverters=inverters)
@@ -71,10 +72,14 @@ class PollingWorker(threading.Thread):
                     # 3. Lưu Batch vào CacheDB
                     self.cache_db.commit_project_batch(batch)
                     
-                    # 4. Quét Meter (vẫn xử lý riêng lẻ hoặc gộp sau)
+                    # 4. Quét Meter
                     self.service.poll_meters(project.id, meters=meters)
+
+                    # 5. Quét Pin lưu trữ (Battery / BMS)
+                    if hasattr(self.service, "poll_batteries"):
+                        self.service.poll_batteries(project.id, batteries=batteries)
                     
-                    # 5. Kích hoạt LogicWorker cho project này
+                    # 6. Kích hoạt LogicWorker cho project này
                     if self.logic_worker:
                         self.logic_worker.trigger_project(project.id)
                     
