@@ -83,6 +83,35 @@ async def sync_inverter(
         "message": "Inverter sync request sent."
     }
 
+@router.post("/battery/{battery_id}")
+async def sync_battery(
+    battery_id: int, 
+    background_tasks: BackgroundTasks,
+    svc: SetupService = Depends(get_setup_service)
+):
+    request_id = svc.initiate_battery_sync(battery_id)
+    
+    if request_id == -99:
+        return {"ok": False, "message": "Yêu cầu trước đó vẫn đang chờ phê duyệt. Vui lòng liên hệ Admin để xử lý!"}
+    
+    if request_id == -2:
+        return {"ok": False, "message": "Vui lòng tạo yêu cầu đồng bộ cho Dự án (Project) trước khi đồng bộ Battery!"}
+    
+    if request_id == -1:
+        return {"ok": True, "message": "Dữ liệu Battery local đã khớp hoàn toàn với Server. Không cần cập nhật."}
+    
+    if not request_id:
+        raise HTTPException(status_code=502, detail="Cloud server rejected the battery request.")
+    
+    # Chạy polling trong background để theo dõi kết quả phê duyệt cho battery
+    background_tasks.add_task(svc.background_poll_battery_status, request_id, battery_id)
+    
+    return {
+        "ok": True, 
+        "server_request_id": request_id, 
+        "message": "Battery sync request sent."
+    }
+
 @router.post("/project/{project_id}/check")
 async def check_project_sync_status(
     project_id: int,
@@ -98,6 +127,14 @@ async def check_inverter_sync_status(
 ):
     """Kiểm tra trạng thái phê duyệt của Inverter trên Server và cập nhật DB local."""
     return svc.check_inverter_status_on_server(inverter_id)
+
+@router.post("/battery/{battery_id}/check")
+async def check_battery_sync_status(
+    battery_id: int,
+    svc: SetupService = Depends(get_setup_service)
+):
+    """Kiểm tra trạng thái phê duyệt của Battery trên Server và cập nhật DB local."""
+    return svc.check_battery_status_on_server(battery_id)
 
 @router.delete("/project/{project_id}/stop")
 async def stop_sync(
@@ -132,3 +169,15 @@ async def sync_delete_inverter(
         raise HTTPException(status_code=502, detail="Cloud server rejected the delete request.")
     
     return {"ok": True, "message": "Inverter delete request sent successfully."}
+
+@router.post("/battery/{battery_id}/delete")
+async def sync_delete_battery(
+    battery_id: int, 
+    svc: SetupService = Depends(get_setup_service)
+):
+
+    success = svc.request_delete_battery_sync(battery_id)
+    if not success:
+        raise HTTPException(status_code=502, detail="Cloud server rejected the delete request.")
+    
+    return {"ok": True, "message": "Battery delete request sent successfully."}

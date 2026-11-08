@@ -765,9 +765,42 @@
                                     </select>
                                 </div>
                                 <div class="input-group">
+                                    <label>Được thay thế bởi Battery (Thay thế)</label>
+                                    <select id="batt-replaced-by">
+                                        <option value="">-- Không có (Chưa thay thế) --</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
                                     <label>Bắt đầu chạy (usage_start_at)</label>
                                     <input type="datetime-local" id="batt-usage-start" step="1">
                                     <small style="opacity: 0.6; font-size: 11px; margin-top: 4px;">Để trống sẽ tự động lấy thời gian hiện tại</small>
+                                </div>
+                                <div class="input-group">
+                                    <label>Dừng chạy (usage_end_at)</label>
+                                    <input type="datetime-local" id="batt-usage-end" step="1">
+                                    <small style="opacity: 0.6; font-size: 11px; margin-top: 4px;">Thời điểm ngưng sử dụng khi thay thế</small>
+                                </div>
+                            </div>
+
+                            <!-- Section Cloud Sync Info -->
+                            <div style="font-size:13px; font-weight:600; color:var(--primary); margin: 15px 0 8px 0; border-left:3px solid var(--primary); padding-left:8px;">
+                                <i class="fas fa-cloud-upload-alt"></i> Đồng bộ Đám mây (Cloud Sync)
+                            </div>
+                            <div class="form-row" style="margin-bottom: 15px;">
+                                <div class="input-group">
+                                    <label>Server ID</label>
+                                    <input type="text" id="batt-server-id" readonly style="opacity: 0.6; background: rgba(255,255,255,0.05);">
+                                </div>
+                                <div class="input-group">
+                                    <label>Server Request ID</label>
+                                    <input type="text" id="batt-server-request-id" readonly style="opacity: 0.6; background: rgba(255,255,255,0.05);">
+                                </div>
+                                <div class="input-group">
+                                    <label>Trạng thái đồng bộ</label>
+                                    <input type="text" id="batt-sync-status" readonly style="opacity: 0.6; background: rgba(255,255,255,0.05);">
                                 </div>
                             </div>
 
@@ -1866,6 +1899,23 @@
                                     </tr>
                                 </thead>
                                 <tbody id="sync-inverters-body"></tbody>
+                            </table>
+                        </div>
+
+                        <h4 style="margin-top: 24px; margin-bottom: 12px; color: var(--primary);"><i class="fas fa-car-battery" style="margin-right:8px;"></i> Pin lưu trữ (Battery / BMS)</h4>
+                        <div class="glass table-container" style="margin-bottom:20px;">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>SN Battery</th>
+                                        <th>Hãng & Model</th>
+                                        <th>Dung lượng</th>
+                                        <th>Trạng thái Local</th>
+                                        <th>Trạng thái Server</th>
+                                        <th>Hành động</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="sync-batteries-body"></tbody>
                             </table>
                         </div>
                         <div id="sync-actions" style="display:flex; gap: 10px; margin-top: 15px;">

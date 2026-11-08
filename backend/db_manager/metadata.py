@@ -206,6 +206,8 @@ class MetadataDB(BaseDB):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER,
                 inverter_id INTEGER,
+                comm_id INTEGER,
+                slave_id INTEGER,
                 project_request_id INTEGER,
                 battery_index INTEGER,
                 serial_number TEXT UNIQUE NOT NULL,
@@ -227,11 +229,9 @@ class MetadataDB(BaseDB):
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (project_id) REFERENCES projects(id),
                 FOREIGN KEY (inverter_id) REFERENCES inverters(id),
+                FOREIGN KEY (comm_id) REFERENCES comm_config(id),
                 FOREIGN KEY (replaced_by_id) REFERENCES batteries(id)
             )''')
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_proj ON batteries(project_id)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_inv ON batteries(inverter_id)")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_serial ON batteries(serial_number)")
 
             # Migration: Add EVN columns to projects if not exist
             self._ensure_column(conn, "projects", "evn_slave_id", "evn_slave_id INTEGER DEFAULT 1")
@@ -249,12 +249,18 @@ class MetadataDB(BaseDB):
             self._ensure_column(conn, "meters", "ct_direct", "ct_direct TEXT DEFAULT 'GRID_TO_LOAD'")
             self._ensure_column(conn, "meters", "created_at", "created_at DATETIME")
             self._ensure_column(conn, "batteries", "inverter_id", "inverter_id INTEGER")
+            self._ensure_column(conn, "batteries", "comm_id", "comm_id INTEGER")
+            self._ensure_column(conn, "batteries", "slave_id", "slave_id INTEGER")
             self._ensure_column(conn, "batteries", "project_request_id", "project_request_id INTEGER")
             self._ensure_column(conn, "batteries", "server_id", "server_id INTEGER")
             self._ensure_column(conn, "batteries", "server_request_id", "server_request_id INTEGER")
             self._ensure_column(conn, "batteries", "sync_status", "sync_status TEXT DEFAULT 'pending'")
             self._ensure_column(conn, "batteries", "created_at", "created_at DATETIME DEFAULT CURRENT_TIMESTAMP")
             self._ensure_column(conn, "batteries", "updated_at", "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_proj ON batteries(project_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_inv ON batteries(inverter_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_comm ON batteries(comm_id)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_batteries_serial ON batteries(serial_number)")
             
             # Update existing projects to use account 1 if server_account_id is NULL
             cursor.execute("UPDATE projects SET server_account_id = 1 WHERE server_account_id IS NULL")

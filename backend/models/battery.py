@@ -11,6 +11,10 @@ class BatteryCreate:
     brand: str
     model: str
     
+    # ===== Communication =====
+    slave_id: Optional[int] = None
+    comm_id: Optional[int] = None
+    
     # ===== Battery Specifications =====
     capacity_kwh: Optional[float] = None
     capacity_ah: Optional[float] = None
@@ -42,6 +46,10 @@ class BatteryUpdate:
     serial_number: Optional[str] = None
     brand: Optional[str] = None
     model: Optional[str] = None
+    
+    # ===== Communication =====
+    slave_id: Optional[int] = None
+    comm_id: Optional[int] = None
     
     # ===== Battery Specifications =====
     capacity_kwh: Optional[float] = None
@@ -78,6 +86,10 @@ class BatteryResponse:
     serial_number: str
     brand: str
     model: str
+    
+    # ===== Communication =====
+    slave_id: Optional[int] = None
+    comm_id: Optional[int] = None
     
     # ===== Battery Specifications =====
     capacity_kwh: Optional[float] = None

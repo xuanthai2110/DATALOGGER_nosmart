@@ -60,6 +60,8 @@ def create_battery(
         "serial_number": "BAT123456",
         "brand": "Pylontech",
         "model": "US5000",
+        "slave_id": 1,
+        "comm_id": 1,
         "capacity_kwh": 4.8,
         "capacity_ah": 100.0,
         "project_id": 1,

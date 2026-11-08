@@ -540,6 +540,196 @@ class SetupService:
         
         return None
 
+    def initiate_battery_sync(self, battery_id: int) -> Optional[int]:
+        """Gửi yêu cầu đồng bộ Battery (POST /api/batteries/requests/)"""
+        battery = self.project_svc.get_battery_by_id(battery_id)
+        if not battery:
+            return None
+
+        project_id = battery.project_id
+        token, account_id = self._get_token_for_project(project_id)
+        if not token:
+            return None
+
+        sync_info = self.project_svc.metadata_db.get_project_sync_info(project_id)
+        if not sync_info:
+            return None
+
+        # Danh sách các trường Battery theo yêu cầu server
+        batt_fields = {
+            'battery_index', 'serial_number', 'brand', 'model',
+            'capacity_kwh', 'capacity_ah', 'num_parallel_connections',
+            'cells_per_module', 'modules_in_series', 'is_active',
+            'replaced_by_id', 'usage_start_at', 'usage_end_at'
+        }
+        payload = {k: getattr(battery, k) for k in batt_fields if hasattr(battery, k)}
+
+        # Đảm bảo các giá trị mặc định hợp lệ
+        if payload.get("battery_index") is None:
+            payload["battery_index"] = 1
+        if payload.get("is_active") is None:
+            payload["is_active"] = True
+
+        # Ánh xạ replaced_by_id từ Local Battery ID sang Server ID tương ứng
+        if payload.get("replaced_by_id"):
+            rep_batt = self.project_svc.get_battery_by_id(payload["replaced_by_id"])
+            if rep_batt and rep_batt.server_id:
+                payload["replaced_by_id"] = rep_batt.server_id
+                logger.info(f"[Sync] Mapped battery replaced_by_id from local ID {battery.replaced_by_id} to server ID {rep_batt.server_id}")
+            else:
+                logger.warning(f"[Sync] Battery {battery_id} replacement local ID {payload['replaced_by_id']} has no server_id yet.")
+
+        # Thêm liên kết dự án (project_id hoặc project_request_id)
+        server_id = sync_info.get("server_id")
+        server_req_id = sync_info.get("server_request_id")
+
+        if server_id:
+            payload["project_id"] = server_id
+        elif server_req_id:
+            payload["project_request_id"] = server_req_id
+        else:
+            logger.warning(f"[Sync] Project {project_id} has neither server_id nor server_request_id. Battery sync will fail.")
+            return -2
+
+        # Chuẩn hóa thời gian UTC+7
+        tz_utc7 = timezone(timedelta(hours=7))
+        if payload.get("usage_start_at") is None:
+            payload["usage_start_at"] = datetime.now(tz_utc7).strftime("%Y-%m-%dT%H:%M:%S+07:00")
+        else:
+            payload["usage_start_at"] = self._format_iso_utc7(payload.get("usage_start_at"))
+
+        if payload.get("usage_end_at") is not None:
+            payload["usage_end_at"] = self._format_iso_utc7(payload.get("usage_end_at"))
+
+        try:
+            base_api = API_BASE_URL.rstrip('/')
+            url = f"{base_api}/api/batteries/requests/"
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+            # 0. Nếu battery ĐÃ ĐƯỢC DUYỆT hoặc BỊ TỪ CHỐI CẬP NHẬT -> gửi Request Update
+            if battery.server_id and battery.sync_status in ['approved', 'rejected']:
+                check_url = f"{base_api}/api/batteries/{battery.server_id}"
+                get_resp = requests.get(check_url, headers=headers, timeout=10)
+                if get_resp.status_code == 401:
+                    token = self.auth.handle_unauthorized(account_id)
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                        get_resp = requests.get(check_url, headers=headers, timeout=10)
+
+                if get_resp.status_code == 200:
+                    server_data = get_resp.json()
+                    logger.info(f"[Sync] Battery data from Server: {server_data}")
+                    logger.info(f"[Sync] Battery data from Local (to compare): {payload}")
+
+                    if server_data.get("usage_start_at"):
+                        payload["usage_start_at"] = self._format_iso_utc7(server_data.get("usage_start_at"))
+                    if server_data.get("usage_end_at"):
+                        payload["usage_end_at"] = self._format_iso_utc7(server_data.get("usage_end_at"))
+
+                    has_changes = False
+                    for k, v in payload.items():
+                        if k in ["project_id", "project_request_id"]:
+                            continue
+                        if not self._is_equal(server_data.get(k), v):
+                            has_changes = True
+                            break
+
+                    if not has_changes:
+                        logger.info(f"[Sync] Battery {battery_id} has no changes. Skipping update request.")
+                        return -1
+
+                update_payload = payload.copy()
+                update_payload.pop("project_id", None)
+                update_payload.pop("project_request_id", None)
+
+                update_url = f"{base_api}/api/batteries/requests/update/{battery.server_id}"
+                logger.info(f"[Sync] Sending Battery Update Request to {update_url}: {update_payload}")
+                resp = requests.post(update_url, json=update_payload, headers=headers, timeout=20)
+
+                if resp.status_code == 401:
+                    token = self.auth.handle_unauthorized(account_id)
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                        resp = requests.post(update_url, json=update_payload, headers=headers, timeout=20)
+
+                if resp.status_code in [200, 201]:
+                    new_req_id = resp.json().get("id")
+                    if new_req_id:
+                        self.project_svc.update_battery_sync(battery_id, server_request_id=new_req_id, status='pending')
+                        logger.info(f"[Sync] Battery update request created: {new_req_id}")
+                        return new_req_id
+
+                logger.warning(f"[Sync] Battery Update Request failed: {resp.status_code} - {resp.text}")
+                return None
+
+            # 1. Nếu đang ở trạng thái pending -> kiểm tra request cũ
+            if battery.server_request_id and battery.sync_status == 'pending':
+                req_url = f"{base_api}/api/batteries/requests/{battery.server_request_id}"
+                check_resp = requests.get(req_url, headers=headers, timeout=10)
+
+                if check_resp.status_code == 401:
+                    token = self.auth.handle_unauthorized(account_id)
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                        check_resp = requests.get(req_url, headers=headers, timeout=10)
+
+                if check_resp.status_code == 200:
+                    server_data = check_resp.json()
+                    status = server_data.get("status", "").lower()
+
+                    if status == "pending":
+                        logger.info(f"[Sync] Battery request {battery.server_request_id} is still pending.")
+                        return -99
+                    elif status == "approved":
+                        server_id = server_data.get("approved_battery_id") or server_data.get("target_battery_id")
+                        self.project_svc.update_battery_sync(battery_id, server_id=server_id, status='approved')
+                        logger.info(f"[Sync] Battery request {battery.server_request_id} already approved. Re-verifying...")
+                        return self.initiate_battery_sync(battery_id)
+                    elif status == "rejected":
+                        logger.info(f"[Sync] Battery request {battery.server_request_id} was rejected. Allowing re-submission.")
+                        self.project_svc.update_battery_sync(battery_id, server_request_id=0, status='rejected')
+                        return self.initiate_battery_sync(battery_id)
+                else:
+                    logger.warning(f"[Sync] Failed to check pending request {battery.server_request_id}: {check_resp.status_code}")
+                    return None
+
+            # 2. Tạo mới bằng POST nếu chưa có
+            logger.info(f"[Sync] Sending Battery Create Request to {url}: {payload}")
+            resp = requests.post(url, json=payload, headers=headers, timeout=20)
+
+            if resp.status_code == 401:
+                token = self.auth.handle_unauthorized(account_id)
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                    resp = requests.post(url, json=payload, headers=headers, timeout=20)
+
+            if resp.status_code == 409:
+                logger.info(f"[Sync] Battery 409 Conflict. Searching with SN: {battery.serial_number}")
+                chk_url = f"{base_api}/api/batteries/?search={battery.serial_number}&search_fields=serial_number"
+                real_resp = requests.get(chk_url, headers=headers, timeout=10)
+                if real_resp.status_code == 200:
+                    data = real_resp.json().get("data", [])
+                    if data:
+                        rb = data[0].get("battery", data[0])
+                        logger.info(f"[Sync] Found existing battery {rb.get('id')}. Auto-approving.")
+                        self.project_svc.update_battery_sync(battery_id, server_id=rb.get("id"), status='approved')
+                        return rb.get("id")
+                logger.warning("[Sync] Battery 409 Conflict but matching battery not found via search API.")
+                return None
+
+            if resp.status_code in [200, 201, 202]:
+                res_data = resp.json()
+                request_id = res_data.get("id")
+                if request_id:
+                    self.project_svc.update_battery_sync(battery_id, server_request_id=request_id, status='pending')
+                    return request_id
+            else:
+                logger.warning(f"[Sync] Battery sync failed with status {resp.status_code}: {resp.text}")
+        except Exception as e:
+            logger.error(f"[Sync] Battery sync error: {e}")
+
+        return None
+
     def background_poll_status(self, request_id: int, project_id: int):
         """Theo dõi trạng thái phê duyệt từ Admin."""
         poll_key = f"proj_{request_id}"
@@ -622,6 +812,47 @@ class SetupService:
                 except Exception as e:
                     logger.error(f"[Sync] Polling inverter error: {e}")
                 
+                time.sleep(60)
+        finally:
+            _ACTIVE_POLLS.discard(poll_key)
+
+    def background_poll_battery_status(self, request_id: int, battery_id: int):
+        """Theo dõi trạng thái phê duyệt từ Admin cho Battery."""
+        poll_key = f"batt_{request_id}"
+        if poll_key in _ACTIVE_POLLS:
+            return
+
+        _ACTIVE_POLLS.add(poll_key)
+        try:
+            for _ in range(120):
+                battery = self.project_svc.get_battery_by_id(battery_id)
+                if not battery:
+                    break
+                token, _ = self._get_token_for_project(battery.project_id)
+                if not token:
+                    time.sleep(60)
+                    continue
+
+                try:
+                    url = f"{API_BASE_URL.rstrip('/')}/api/batteries/requests/{request_id}"
+                    headers = {"Authorization": f"Bearer {token}"}
+                    resp = requests.get(url, headers=headers, timeout=10)
+
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        status = data.get("status", "").lower()
+
+                        if status == "approved":
+                            s_id = data.get("approved_battery_id") or data.get("target_battery_id")
+                            self.project_svc.update_battery_sync(battery_id, server_id=s_id, status='approved')
+                            logger.info(f"[Sync] Battery {battery_id} APPROVED by Admin (Server ID: {s_id}).")
+                            break
+                        elif status == "rejected":
+                            self.project_svc.update_battery_sync(battery_id, status='rejected')
+                            break
+                except Exception as e:
+                    logger.error(f"[Sync] Polling battery error: {e}")
+
                 time.sleep(60)
         finally:
             _ACTIVE_POLLS.discard(poll_key)
@@ -864,6 +1095,129 @@ class SetupService:
             "message": f"Inverter (SN: {inverter.serial_number}) chưa được gửi lên Server. Hãy bấm nút + (Create)."
         }
 
+    def check_battery_status_on_server(self, battery_id: int) -> dict:
+        """Kiểm tra thủ công trạng thái phê duyệt của Battery trên Cloud Server."""
+        battery = self.project_svc.get_battery_by_id(battery_id)
+        if not battery:
+            return {"ok": False, "message": "Không tìm thấy Pin lưu trữ trong cơ sở dữ liệu."}
+
+        token, account_id = self._get_token_for_project(battery.project_id)
+        if not token:
+            return {"ok": False, "message": "Dự án chứa Pin chưa có tài khoản Cloud hoặc Token không hợp lệ."}
+
+        base_api = API_BASE_URL.rstrip('/')
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        # 1. Nếu có server_request_id -> Kiểm tra request
+        if battery.server_request_id:
+            req_url = f"{base_api}/api/batteries/requests/{battery.server_request_id}"
+            try:
+                resp = requests.get(req_url, headers=headers, timeout=10)
+                if resp.status_code == 401:
+                    token = self.auth.handle_unauthorized(account_id)
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                        resp = requests.get(req_url, headers=headers, timeout=10)
+
+                if resp.status_code == 200:
+                    data = resp.json()
+                    status = data.get("status", "").lower()
+                    if status == "approved":
+                        s_id = data.get("approved_battery_id") or data.get("target_battery_id")
+                        self.project_svc.update_battery_sync(battery_id, server_id=s_id, status='approved')
+                        return {
+                            "ok": True,
+                            "status": "approved",
+                            "server_id": s_id,
+                            "message": f"Battery (SN: {battery.serial_number}) đã được phê duyệt trên Server (ID: {s_id})!"
+                        }
+                    elif status == "rejected":
+                        self.project_svc.update_battery_sync(battery_id, status='rejected')
+                        return {
+                            "ok": True,
+                            "status": "rejected",
+                            "message": f"Yêu cầu Battery (SN: {battery.serial_number}) đã bị Admin từ chối."
+                        }
+                    elif status == "pending":
+                        return {
+                            "ok": True,
+                            "status": "pending",
+                            "message": f"Yêu cầu Battery (SN: {battery.serial_number}, Req: {battery.server_request_id}) vẫn đang chờ duyệt."
+                        }
+                    else:
+                        return {
+                            "ok": True,
+                            "status": status,
+                            "message": f"Trạng thái Battery trên Server: {status}."
+                        }
+                elif resp.status_code == 404:
+                    logger.warning(f"[Sync] Battery request {battery.server_request_id} not found on server.")
+                else:
+                    return {"ok": False, "message": f"Lỗi phản hồi từ Server ({resp.status_code}): {resp.text}"}
+            except Exception as e:
+                logger.error(f"[Sync] Error checking battery request status: {e}")
+                return {"ok": False, "message": f"Lỗi kết nối Server: {str(e)}"}
+
+        # 2. Nếu đã có server_id -> Kiểm tra trực tiếp trên server
+        if battery.server_id:
+            chk_url = f"{base_api}/api/batteries/{battery.server_id}"
+            try:
+                resp = requests.get(chk_url, headers=headers, timeout=10)
+                if resp.status_code == 401:
+                    token = self.auth.handle_unauthorized(account_id)
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                        resp = requests.get(chk_url, headers=headers, timeout=10)
+
+                if resp.status_code == 200:
+                    self.project_svc.update_battery_sync(battery_id, server_id=battery.server_id, status='approved')
+                    return {
+                        "ok": True,
+                        "status": "approved",
+                        "server_id": battery.server_id,
+                        "message": f"Battery (SN: {battery.serial_number}) đã tồn tại và hoạt động trên Server (ID: {battery.server_id})."
+                    }
+                elif resp.status_code == 404:
+                    return {
+                        "ok": False,
+                        "status": "not_found",
+                        "message": f"Không tìm thấy Battery ID {battery.server_id} trên Server. Thiết bị có thể đã bị xóa."
+                    }
+            except Exception as e:
+                logger.error(f"[Sync] Error checking battery server_id: {e}")
+                return {"ok": False, "message": f"Lỗi kết nối Server: {str(e)}"}
+
+        # 3. Nếu chưa có server_request_id và server_id -> Thử search SN trên Server
+        try:
+            search_url = f"{base_api}/api/batteries/?search={battery.serial_number}&search_fields=serial_number"
+            resp = requests.get(search_url, headers=headers, timeout=10)
+            if resp.status_code == 401:
+                token = self.auth.handle_unauthorized(account_id)
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                    resp = requests.get(search_url, headers=headers, timeout=10)
+
+            if resp.status_code == 200:
+                data = resp.json().get("data", [])
+                if data:
+                    rb = data[0].get("battery", data[0])
+                    s_id = rb.get("id")
+                    self.project_svc.update_battery_sync(battery_id, server_id=s_id, status='approved')
+                    return {
+                        "ok": True,
+                        "status": "approved",
+                        "server_id": s_id,
+                        "message": f"Đã tìm thấy Battery trên Server và tự động khớp (ID: {s_id})!"
+                    }
+        except Exception as e:
+            logger.error(f"[Sync] Error searching battery by SN: {e}")
+
+        return {
+            "ok": True,
+            "status": "unregistered",
+            "message": f"Battery (SN: {battery.serial_number}) chưa được gửi lên Server. Hãy bấm nút + (Create)."
+        }
+
     def request_delete_project_sync(self, project_id: int) -> bool:
         """Gửi yêu cầu xoá Project lên server (POST /api/projects/requests/delete/{server_id})"""
         project = self.project_svc.get_project(project_id)
@@ -924,6 +1278,38 @@ class SetupService:
                 return False
         except Exception as e:
             logger.error(f"[Sync] Inverter delete sync error: {e}")
+            return False
+
+    def request_delete_battery_sync(self, battery_id: int) -> bool:
+        """Gửi yêu cầu xoá Battery lên server (POST /api/batteries/requests/delete/{server_id})"""
+        battery = self.project_svc.get_battery_by_id(battery_id)
+        if not battery or not battery.server_id:
+            return True
+
+        token, account_id = self._get_token_for_project(battery.project_id)
+        if not token:
+            return False
+
+        try:
+            base_api = API_BASE_URL.rstrip('/')
+            url = f"{base_api}/api/batteries/requests/delete/{battery.server_id}"
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+            resp = requests.post(url, headers=headers, timeout=20)
+            if resp.status_code == 401:
+                token = self.auth.handle_unauthorized(account_id)
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                    resp = requests.post(url, headers=headers, timeout=20)
+
+            if resp.status_code in [200, 201, 202, 204]:
+                logger.info(f"[Sync] Sent delete request for battery {battery_id} (Server ID {battery.server_id})")
+                return True
+            else:
+                logger.warning(f"[Sync] Battery delete request failed: {resp.status_code} - {resp.text}")
+                return False
+        except Exception as e:
+            logger.error(f"[Sync] Battery delete sync error: {e}")
             return False
 
     def cancel_sync(self, project_id: int) -> bool:

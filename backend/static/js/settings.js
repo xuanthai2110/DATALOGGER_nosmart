@@ -2395,7 +2395,28 @@ async function renderBatteriesByProject() {
     }
 }
 
-function handleBatteryProjectChange(selectedInvId = null) {
+function updateBatteryReplacedByOptions(currentBattId = null, selectedReplacedById = null) {
+    const repSelect = document.getElementById('batt-replaced-by');
+    if (!repSelect) return;
+    const projSelect = document.getElementById('batt-proj-select');
+    const curProjId = projSelect ? projSelect.value : null;
+
+    let options = ['<option value="">-- Không có (Chưa thay thế) --</option>'];
+    if (Array.isArray(settingsBatteries)) {
+        settingsBatteries.forEach(b => {
+            if (curProjId && String(b.project_id) !== String(curProjId)) return;
+            if (currentBattId && String(b.id) === String(currentBattId)) return;
+            const isSel = selectedReplacedById && String(b.id) === String(selectedReplacedById) ? 'selected' : '';
+            options.push(`<option value="${b.id}" ${isSel}>#${b.id} - Pack #${b.battery_index || 1} (${b.serial_number || ''})</option>`);
+        });
+    }
+    repSelect.innerHTML = options.join('');
+    if (selectedReplacedById) {
+        repSelect.value = String(selectedReplacedById);
+    }
+}
+
+function handleBatteryProjectChange(selectedInvId = null, currentBattId = null, selectedReplacedById = null) {
     const projSelect = document.getElementById('batt-proj-select');
     const invSelect = document.getElementById('batt-inv-select');
     if (!projSelect || !invSelect) return;
@@ -2403,6 +2424,7 @@ function handleBatteryProjectChange(selectedInvId = null) {
     const projId = projSelect.value;
     if (!projId) {
         invSelect.innerHTML = '<option value="">-- Chọn Inverter (Tùy chọn) --</option>';
+        updateBatteryReplacedByOptions(currentBattId, selectedReplacedById);
         return;
     }
 
@@ -2413,6 +2435,8 @@ function handleBatteryProjectChange(selectedInvId = null) {
         options.push(`<option value="${i.id}" ${isSel}>#${i.id} - ${i.model || ''} (${i.serial_number || ''})</option>`);
     });
     invSelect.innerHTML = options.join('');
+
+    updateBatteryReplacedByOptions(currentBattId, selectedReplacedById);
 }
 
 function showAddBatteryForm() {
@@ -2449,7 +2473,7 @@ function editBattery(b) {
 
     document.getElementById('batt-id').value = b.id || '';
     document.getElementById('batt-proj-select').value = b.project_id || '';
-    handleBatteryProjectChange(b.inverter_id);
+    handleBatteryProjectChange(b.inverter_id, b.id, b.replaced_by_id);
 
     document.getElementById('batt-comm-select').value = b.comm_id || '';
     document.getElementById('batt-slave').value = (b.slave_id !== null && b.slave_id !== undefined) ? b.slave_id : 1;
@@ -2476,6 +2500,24 @@ function editBattery(b) {
     } else {
         document.getElementById('batt-usage-start').value = '';
     }
+
+    if (b.usage_end_at) {
+        try {
+            const d = new Date(b.usage_end_at);
+            const pad = (n) => String(n).padStart(2, '0');
+            const localIso = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            document.getElementById('batt-usage-end').value = localIso;
+        } catch(e) {
+            document.getElementById('batt-usage-end').value = '';
+        }
+    } else {
+        document.getElementById('batt-usage-end').value = '';
+    }
+
+    // Cloud Sync fields
+    document.getElementById('batt-server-id').value = b.server_id || '-';
+    document.getElementById('batt-server-request-id').value = b.server_request_id || '-';
+    document.getElementById('batt-sync-status').value = b.sync_status || 'unregistered';
 
     document.getElementById('form-battery-title').innerHTML = `<i class="fas fa-edit"></i> Chỉnh sửa Battery #${b.id} (${b.serial_number || ''})`;
     const delBtn = document.getElementById('btn-delete-battery');
@@ -2513,6 +2555,9 @@ async function saveBattery() {
     const modSeriesVal = document.getElementById('batt-modules-series').value;
     const parallelVal = document.getElementById('batt-parallel-count').value;
 
+    const repIdVal = document.getElementById('batt-replaced-by').value;
+    const replacedById = repIdVal ? parseInt(repIdVal) : null;
+
     const body = {
         project_id: projId,
         inverter_id: invId,
@@ -2527,12 +2572,20 @@ async function saveBattery() {
         modules_in_series: modSeriesVal ? parseInt(modSeriesVal) : null,
         num_parallel_connections: parallelVal ? parseInt(parallelVal) : null,
         is_active: document.getElementById('batt-is-active').value === 'true',
+        replaced_by_id: replacedById,
         usage_start_at: (function() {
             const rawVal = document.getElementById('batt-usage-start').value;
             if (rawVal) {
                 try { return new Date(rawVal).toISOString(); } catch(e) { return rawVal; }
             }
             return id ? undefined : new Date().toISOString();
+        })(),
+        usage_end_at: (function() {
+            const rawVal = document.getElementById('batt-usage-end').value;
+            if (rawVal) {
+                try { return new Date(rawVal).toISOString(); } catch(e) { return rawVal; }
+            }
+            return null;
         })()
     };
 
@@ -2603,7 +2656,12 @@ function resetBatteryForm() {
     document.getElementById('batt-modules-series').value = '';
     document.getElementById('batt-parallel-count').value = '';
     document.getElementById('batt-is-active').value = 'true';
+    document.getElementById('batt-replaced-by').innerHTML = '<option value="">-- Không có (Chưa thay thế) --</option>';
     document.getElementById('batt-usage-start').value = '';
+    document.getElementById('batt-usage-end').value = '';
+    document.getElementById('batt-server-id').value = '';
+    document.getElementById('batt-server-request-id').value = '';
+    document.getElementById('batt-sync-status').value = 'unregistered';
 
     const filterEl = document.getElementById('battery-mgmt-project-filter');
     if (filterEl && filterEl.value) {

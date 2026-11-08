@@ -64,6 +64,38 @@ async function loadSyncProjectDetails() {
         </tr>
     `}).join('');
 
+    // Fetch and render batteries for this project
+    const battBody = document.getElementById('sync-batteries-body');
+    if (battBody) {
+        const battData = await apiCall('/batteries/?project_id=' + projId);
+        const batteries = battData || [];
+        if (batteries.length === 0) {
+            battBody.innerHTML = '<tr><td colspan="6" style="text-align:center; opacity:0.5;">Dự án này chưa có Pin lưu trữ (Battery) nào.</td></tr>';
+        } else {
+            battBody.innerHTML = batteries.map(b => {
+                const isApproved = b.sync_status === 'approved';
+                const capStr = (b.capacity_kwh != null ? b.capacity_kwh + ' kWh' : '--') + ' / ' + (b.capacity_ah != null ? b.capacity_ah + ' Ah' : '--');
+                return `
+                <tr>
+                    <td><strong>${b.serial_number || 'N/A'}</strong></td>
+                    <td>${b.brand || ''} ${b.model || ''}</td>
+                    <td>${capStr}</td>
+                    <td><span class="badge ${isApproved ? 'success' : 'warning'}">${b.sync_status || 'pending'}</span></td>
+                    <td>${b.server_id ? 'ID: ' + b.server_id : (b.server_request_id ? 'Req: ' + b.server_request_id : '-')}</td>
+                    <td>
+                        <div style="display:flex; gap: 5px;">
+                            <button class="action-btn" style="color:var(--primary, #3b82f6);" onclick="handleCheckSync('battery', ${b.id})" title="Kiểm tra trạng thái trên Server"><i class="fas fa-sync-alt"></i></button>
+                            <button class="action-btn" style="color:var(--success); ${isApproved ? 'display:none' : ''}" onclick="handleBatterySync(${b.id})" title="Create"><i class="fas fa-plus"></i></button>
+                            <button class="action-btn" style="color:var(--warning); ${isApproved ? '' : 'display:none'}" onclick="handleBatterySync(${b.id})" title="Update"><i class="fas fa-edit"></i></button>
+                            <button class="action-btn delete" onclick="handleDeleteSync('battery', ${b.id})" title="Delete"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </td>
+                </tr>
+                `;
+            }).join('');
+        }
+    }
+
     // Cấu hình nút bấm cho Project
     const isProjectApproved = project.sync_status === 'approved';
     const btnCreate = document.getElementById('btn-sync-create');
@@ -93,11 +125,11 @@ async function handleCheckSync(type, id = null) {
 
     const endpoint = type === 'project'
         ? `/sync/project/${projId}/check`
-        : `/sync/inverter/${id}/check`;
+        : (type === 'battery' ? `/sync/battery/${id}/check` : `/sync/inverter/${id}/check`);
 
     msg.innerText = type === 'project'
         ? "Đang kiểm tra trạng thái dự án trên Server..."
-        : `Đang kiểm tra trạng thái biến tần ID ${id} trên Server...`;
+        : (type === 'battery' ? `Đang kiểm tra trạng thái Pin lưu trữ ID ${id} trên Server...` : `Đang kiểm tra trạng thái biến tần ID ${id} trên Server...`);
     msg.className = "text-primary";
 
     const btnCheck = document.getElementById('btn-sync-check');
@@ -174,11 +206,35 @@ async function handleInverterSync(invId) {
     }
 }
 
+async function handleBatterySync(battId) {
+    const msg = document.getElementById('sync-status-msg');
+    msg.innerText = `Đang đồng bộ Pin lưu trữ ${battId}...`;
+    msg.className = "text-primary";
+
+    try {
+        const res = await apiCall(`/sync/battery/${battId}`, 'POST');
+        if (res && res.ok) {
+            msg.innerText = res.message || "Đồng bộ Pin lưu trữ thành công!";
+            msg.className = "text-success";
+            await loadSyncProjectDetails(); // Refresh table
+        } else {
+            msg.innerText = "Lỗi đồng bộ Pin lưu trữ: " + (res ? (res.message || res.detail) : "Lỗi không xác định");
+            msg.className = "text-danger";
+        }
+    } catch (e) {
+        msg.innerText = "Lỗi kết nối: " + e.message;
+        msg.className = "text-danger";
+    }
+}
+
 async function handleDeleteSync(type, id = null) {
     const msg = document.getElementById('sync-status-msg');
-    const endpoint = type === 'project' 
-        ? `/sync/project/${document.getElementById('sync-project-select').value}/delete`
-        : `/sync/inverter/${id}/delete`;
+    let endpoint = `/sync/inverter/${id}/delete`;
+    if (type === 'project') {
+        endpoint = `/sync/project/${document.getElementById('sync-project-select').value}/delete`;
+    } else if (type === 'battery') {
+        endpoint = `/sync/battery/${id}/delete`;
+    }
 
     if (!confirm(`Bạn có chắc chắn muốn gửi yêu cầu XÓA ${type} này lên server không?`)) return;
 
