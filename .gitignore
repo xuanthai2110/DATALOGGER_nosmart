@@ -77,6 +77,8 @@ data_true.txt
 output_cache.txt
 output_cache.md
 polling.log
+telemetry_v2_output.json
+
 
 backend/tests
 backend/Test_modbus.py
