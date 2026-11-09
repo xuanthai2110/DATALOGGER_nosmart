@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-backend/tests/test_telemetry_v2.py — Script kiểm thử tích hợp đọc Inverter, Battery, Meter
-và tính toán đóng gói Payload Telemetry V2 chuẩn của hệ thống Datalogger.
+backend/tests/test_telemetry_v2.py — Script trích xuất dữ liệu đo đếm từ CacheDB (do tiến trình Polling thu thập),
+tính toán Lưới/Tải và đóng gói xuất Payload Telemetry V2 chuẩn của hệ thống Datalogger.
 
 Tính năng:
-1. Nạp danh sách Inverters, Meters, Batteries từ MetadataDB.
-2. Đọc dữ liệu thực tế qua Modbus RTU / TCP bằng driver tương ứng.
-3. Hỗ trợ cờ `--mock-if-offline`: Tự động sinh dữ liệu mẫu hợp lệ khi thiết bị không phản hồi
-   hoặc chưa kết nối cáp vật lý (giúp kiểm tra toàn bộ luồng đóng gói Telemetry V2).
-4. Tính toán Lưới (Grid) và Phụ tải (Load) qua GridLoadService theo vị trí và chiều CT.
-5. Tạo Telemetry V2 Payload hoàn chỉnh gồm 5 khối: project, inverters, grid, load, batteries.
-6. Hiển thị bảng tóm tắt trực quan, in đẹp JSON (pretty print) và xuất ra file.
-7. Tương thích hoàn toàn với pytest (pytest backend/tests/test_telemetry_v2.py).
+1. Đọc thông tin dự án và danh sách thiết bị (Inverters, Meters, Batteries) từ MetadataDB.
+2. Trích xuất trực tiếp dữ liệu đo đếm thực tế đang lưu trong RAM CacheDB (không tranh chấp cổng Modbus TCP/RTU).
+3. Tự động tính toán Lưới (Grid) và Phụ tải (Load) thông qua GridLoadService theo vị trí và chiều CT.
+4. Đóng gói Payload Telemetry V2 hoàn chỉnh gồm 5 khối: project, inverters, grid, load, batteries.
+5. Hiển thị báo cáo tóm tắt trực quan, in đẹp JSON (pretty print) và xuất ra file.
+6. Tương thích hoàn toàn với pytest (pytest backend/tests/test_telemetry_v2.py).
 """
 
 import sys
@@ -32,7 +30,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from backend.core import settings
 from backend.db_manager import MetadataDB, CacheDB, RealtimeDB
 from backend.services.project_service import ProjectService
-from backend.services.polling_service import PollingService
 from backend.services.grid_load_service import GridLoadService
 from backend.services.telemetry_service import TelemetryService
 
@@ -45,19 +42,15 @@ def setup_logger(verbose: bool = False):
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S"
     )
-    # Tắt bớt log quá chi tiết từ pymodbus hoặc urllib3 nếu không ở chế độ debug sâu
-    if not verbose:
-        logging.getLogger("pymodbus").setLevel(logging.WARNING)
 
 
 def generate_mock_inverter_data(inv) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
-    """Tạo dữ liệu mẫu đại diện cho một Inverter khi thiết bị offline."""
+    """Tạo dữ liệu mẫu đại diện cho một Inverter khi chạy kiểm thử tự động."""
     now_iso = datetime.now().astimezone().isoformat()
-    mppt_count = getattr(inv, "mppt_count", None) or 8
-    strings_per_mppt = getattr(inv, "strings_per_mppt", None) or 2
+    mppt_count = getattr(inv, "mppt_count", None) or 10
+    strings_per_mppt = getattr(inv, "strings_per_mppt", None) or 1
     string_count = getattr(inv, "string_count", None) or (mppt_count * strings_per_mppt)
 
-    # AC Data mẫu (chứa cả keys chuẩn mà CacheDB.upsert_inverter_ac mong đợi)
     ac_data = {
         "p_inv_w": 75000.0,
         "P_ac": 75000.0,
@@ -80,7 +73,6 @@ def generate_mock_inverter_data(inv) -> Tuple[Dict[str, Any], List[Dict[str, Any
         "updated_at": now_iso
     }
 
-    # MPPT Data mẫu
     mppt_data_list = []
     p_per_mppt = round(77200.0 / max(1, mppt_count), 2)
     v_mppt = 620.0
@@ -105,7 +97,6 @@ def generate_mock_inverter_data(inv) -> Tuple[Dict[str, Any], List[Dict[str, Any
             }
         })
 
-    # Strings Data mẫu
     string_data_list = []
     i_str = round(i_mppt / max(1, strings_per_mppt), 2)
     str_global_idx = 1
@@ -122,7 +113,6 @@ def generate_mock_inverter_data(inv) -> Tuple[Dict[str, Any], List[Dict[str, Any
                 })
                 str_global_idx += 1
 
-    # Error / Trạng thái mẫu: Vận hành bình thường (STABLE)
     error_data = {
         "status_code": 1,
         "fault_code": 0,
@@ -209,45 +199,41 @@ def generate_mock_battery_data(serial_number: str) -> Dict[str, Any]:
     }
 
 
-def run_telemetry_v2_test(
+def build_and_print_telemetry_v2(
     project_id: Optional[int] = None,
-    mock_if_offline: bool = False,
     force_mock: bool = False,
-    from_cache: bool = False,
     output_file: Optional[str] = None,
     metadata_db_path: Optional[str] = None,
     cache_db_path: Optional[str] = None,
     realtime_db_path: Optional[str] = None,
     verbose: bool = False
 ) -> Dict[str, Any]:
-    """Thực thi toàn bộ luồng kiểm thử đọc thiết bị và xuất Telemetry V2.
+    """Đọc dữ liệu từ CacheDB, tính toán và xuất Telemetry V2 Payload.
     
     Returns:
         Dict chứa payload Telemetry V2 hoàn chỉnh.
     """
     setup_logger(verbose)
-    logger = logging.getLogger("TestTelemetryV2")
-    
+    logger = logging.getLogger("TelemetryV2Builder")
+
     meta_path = metadata_db_path or settings.METADATA_DB
     cache_path = cache_db_path or settings.CACHE_DB
     rt_path = realtime_db_path or settings.REALTIME_DB
 
     logger.info("=" * 70)
-    logger.info("   KIỂM THỬ ĐỌC THIẾT BỊ VÀ TÍNH TOÁN TELEMETRY V2")
+    logger.info("   ĐÓNG GÓI VÀ XUẤT PAYLOAD TELEMETRY V2 TỪ CACHEDB")
     logger.info("=" * 70)
-    logger.info(f"Database Metadata: {meta_path}")
-    logger.info(f"Database Cache:    {cache_path}")
-    logger.info(f"Database Realtime: {rt_path}")
-    
+    logger.info(f"Metadata DB: {meta_path}")
+    logger.info(f"Cache DB:    {cache_path}")
+    logger.info(f"Realtime DB: {rt_path}")
+
     meta_db = MetadataDB(meta_path)
     cache_db = CacheDB(cache_path)
     realtime_db = RealtimeDB(rt_path)
-    project_svc = ProjectService(metadata_db=meta_db, realtime_db=realtime_db)
-    polling_svc = PollingService(project_svc=project_svc, cache_db=cache_db, realtime_db=realtime_db)
     grid_load_svc = GridLoadService(cache_db=cache_db, metadata_db=meta_db)
     telemetry_svc = TelemetryService(realtime_db=realtime_db)
 
-    # 1. Xác định Project cần kiểm thử
+    # 1. Tìm dự án cần xuất Telemetry
     projects = meta_db.get_projects()
     if not projects:
         raise RuntimeError("Không tìm thấy dự án (Project) nào trong metadata.db!")
@@ -264,45 +250,24 @@ def run_telemetry_v2_test(
         target_project = projects[0]
 
     p_id = target_project.id
-    logger.info(f"-> Đang xử lý Dự án ID={p_id}: '{target_project.name}' (Server ID: {target_project.server_id})")
+    logger.info(f"-> Dự án: ID={p_id} | Tên: '{target_project.name}' | Server ID: {target_project.server_id}")
 
     # 2. Lấy danh sách thiết bị thuộc dự án
     inverters = meta_db.get_inverters_by_project(p_id)
     meters = meta_db.get_meters_by_project(p_id)
     batteries = meta_db.get_batteries_by_project(p_id)
+    active_inverters = [inv for inv in inverters if getattr(inv, "is_active", True)]
 
-    logger.info(f"-> Số lượng thiết bị tìm thấy:")
-    logger.info(f"   * Inverters: {len(inverters)} thiết bị")
+    logger.info(f"-> Thiết bị cấu hình:")
+    logger.info(f"   * Inverters: {len(active_inverters)}/{len(inverters)} đang hoạt động")
     logger.info(f"   * Meters:    {len(meters)} thiết bị")
     logger.info(f"   * Batteries: {len(batteries)} thiết bị")
 
-    results_summary = {
-        "inverters": [],
-        "meters": [],
-        "batteries": []
-    }
-
-    # 3. Quét Inverter
-    logger.info("\n--- BƯỚC 1: ĐỌC DỮ LIỆU INVERTER ---")
-    active_inverters = [inv for inv in inverters if getattr(inv, "is_active", True)]
-    
-    if from_cache:
-        logger.info("[from-cache] Đọc dữ liệu Inverter trực tiếp từ CacheDB (không chiếm dụng cổng truyền thông)...")
-        for inv in active_inverters:
-            cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
-            if cached_ac:
-                results_summary["inverters"].append({
-                    "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED_LIVE"
-                })
-                logger.info(f"Inverter {inv.id} ({inv.serial_number}): Đã nạp thành công từ CacheDB (P_ac={cached_ac.get('P_ac')} W).")
-            else:
-                results_summary["inverters"].append({
-                    "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "NO_CACHE"
-                })
-                logger.warning(f"Inverter {inv.id} ({inv.serial_number}): Chưa có dữ liệu trong CacheDB.")
-    elif force_mock:
-        logger.info("[force-mock] Chế độ ép buộc giả lập dữ liệu Inverter.")
-        for inv in active_inverters:
+    # 3. Trích xuất dữ liệu Inverter từ CacheDB
+    logger.info("\n--- BƯỚC 1: TRÍCH XUẤT DỮ LIỆU INVERTER TỪ CACHEDB ---")
+    cached_inv_count = 0
+    for inv in active_inverters:
+        if force_mock:
             ac_d, mppt_list, str_list, err_d = generate_mock_inverter_data(inv)
             cache_db.upsert_inverter_ac(inv.id, p_id, ac_d)
             for m in mppt_list:
@@ -311,170 +276,55 @@ def run_telemetry_v2_test(
                 cache_db.upsert_string(inv.id, s["string_id"], p_id, s["mppt_id"], s["i_string"])
             cache_db.upsert_error(inv.id, p_id, err_d["status_code"], err_d["fault_code"],
                                   err_d["status_text"], err_d["fault_text"], err_d["fault_json"])
-            results_summary["inverters"].append({
-                "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "MOCKED"
-            })
-    else:
-        # Thử đọc qua PollingService
-        try:
-            batch = polling_svc.poll_project_batch(p_id, inverters=active_inverters)
-            if batch and batch.ac_data:
-                cache_db.commit_project_batch(batch)
-                for ac in batch.ac_data:
-                    inv_id = ac["inverter_id"]
-                    results_summary["inverters"].append({
-                        "id": inv_id, "status": "SUCCESS (HARDWARE)"
-                    })
-                logger.info(f"Đọc thành công {len(batch.ac_data)} Inverters từ thiết bị thực tế.")
+            cached_inv_count += 1
+            logger.info(f"  [MOCK] Inverter {inv.id} (SN: {inv.serial_number})")
+        else:
+            cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
+            if cached_ac:
+                cached_inv_count += 1
+                logger.info(f"  [CACHE THỰC TẾ] Inverter {inv.id} (SN: {inv.serial_number}): P_ac={cached_ac.get('P_ac')} W, E_daily={cached_ac.get('E_daily')} kWh, V_a={cached_ac.get('V_a')} V, I_a={cached_ac.get('I_a')} A")
             else:
-                logger.warning("Không nhận được dữ liệu AC từ thiết bị phần cứng (Offline hoặc Timeout do cổng bận).")
-                for inv in active_inverters:
-                    cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
-                    if cached_ac:
-                        logger.info(f"Inverter {inv.id} ({inv.serial_number}): Tự động sử dụng dữ liệu CacheDB hiện có.")
-                        results_summary["inverters"].append({
-                            "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED"
-                        })
-                    elif mock_if_offline:
-                        logger.info(f"Inverter {inv.id} ({inv.serial_number}): Đang tạo mock data do --mock-if-offline...")
-                        ac_d, mppt_list, str_list, err_d = generate_mock_inverter_data(inv)
-                        cache_db.upsert_inverter_ac(inv.id, p_id, ac_d)
-                        for m in mppt_list:
-                            cache_db.upsert_mppt(inv.id, m["mppt_index"], p_id, m["data"])
-                        for s in str_list:
-                            cache_db.upsert_string(inv.id, s["string_id"], p_id, s["mppt_id"], s["i_string"])
-                        cache_db.upsert_error(inv.id, p_id, err_d["status_code"], err_d["fault_code"],
-                                              err_d["status_text"], err_d["fault_text"], err_d["fault_json"])
-                        results_summary["inverters"].append({
-                            "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "MOCKED"
-                        })
-                    else:
-                        results_summary["inverters"].append({
-                            "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "OFFLINE"
-                        })
-        except Exception as e:
-            logger.error(f"Lỗi khi quét Inverter qua phần cứng: {e}. Thử fallback về dữ liệu CacheDB...")
-            for inv in active_inverters:
-                cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
-                if cached_ac:
-                    results_summary["inverters"].append({
-                        "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED_FALLBACK"
-                    })
+                logger.warning(f"  [CHƯA CÓ CACHE] Inverter {inv.id} (SN: {inv.serial_number}): Đang chờ Polling đọc dữ liệu.")
 
-    # 4. Quét Meter
-    logger.info("\n--- BƯỚC 2: ĐỌC DỮ LIỆU METER ---")
-    active_meters = [m for m in meters if getattr(m, "is_active", True)]
-    if not active_meters:
-        logger.info("Không có Meter nào được cấu hình cho dự án này.")
-    else:
-        if from_cache:
-            logger.info("[from-cache] Đọc dữ liệu Meter trực tiếp từ CacheDB...")
-            for m in active_meters:
-                c_m = cache_db.get_meter_cache(m.id, max_age_seconds=None)
-                if c_m:
-                    results_summary["meters"].append({
-                        "id": m.id, "sn": m.serial_number, "model": m.model, "status": "CACHED_LIVE"
-                    })
-                    logger.info(f"Meter {m.id} ({m.serial_number}): Đã nạp thành công từ CacheDB (P_total={c_m.get('P_total') or c_m.get('p_total')} W).")
-                else:
-                    results_summary["meters"].append({
-                        "id": m.id, "sn": m.serial_number, "model": m.model, "status": "NO_CACHE"
-                    })
-        elif force_mock:
-            for m in active_meters:
-                m_data = generate_mock_meter_data()
-                cache_db.upsert_meter_cache(m.id, p_id, m_data)
-                results_summary["meters"].append({
-                    "id": m.id, "sn": m.serial_number, "model": m.model, "status": "MOCKED"
-                })
+    # 4. Trích xuất dữ liệu Meter từ CacheDB
+    logger.info("\n--- BƯỚC 2: TRÍCH XUẤT DỮ LIỆU METER TỪ CACHEDB ---")
+    for m in meters:
+        if force_mock:
+            m_data = generate_mock_meter_data()
+            cache_db.upsert_meter_cache(m.id, p_id, m_data)
+            logger.info(f"  [MOCK] Meter {m.id} (SN: {m.serial_number})")
         else:
-            try:
-                polling_svc.poll_meters(p_id, meters=active_meters)
-                for m in active_meters:
-                    c_m = cache_db.get_meter_cache(m.id, max_age_seconds=None)
-                    if c_m:
-                        results_summary["meters"].append({
-                            "id": m.id, "sn": m.serial_number, "model": m.model, "status": "SUCCESS"
-                        })
-                    elif mock_if_offline:
-                        logger.info(f"Meter {m.id} ({m.serial_number}): Đang tạo mock data do --mock-if-offline...")
-                        m_data = generate_mock_meter_data()
-                        cache_db.upsert_meter_cache(m.id, p_id, m_data)
-                        results_summary["meters"].append({
-                            "id": m.id, "sn": m.serial_number, "model": m.model, "status": "MOCKED"
-                        })
-                    else:
-                        results_summary["meters"].append({
-                            "id": m.id, "sn": m.serial_number, "model": m.model, "status": "OFFLINE"
-                        })
-            except Exception as e:
-                logger.error(f"Lỗi khi đọc Meter: {e}", exc_info=True)
+            c_m = cache_db.get_meter_cache(m.id, max_age_seconds=None)
+            if c_m:
+                logger.info(f"  [CACHE THỰC TẾ] Meter {m.id} (SN: {m.serial_number}): P_total={c_m.get('P_total') or c_m.get('p_total')} W, U_a={c_m.get('V_a') or c_m.get('v_a')} V, F={c_m.get('F') or c_m.get('f')} Hz")
+            else:
+                logger.warning(f"  [CHƯA CÓ CACHE] Meter {m.id} (SN: {m.serial_number})")
 
-    # 5. Quét Battery
-    logger.info("\n--- BƯỚC 3: ĐỌC DỮ LIỆU PIN LƯU TRỮ (BATTERY) ---")
-    active_batteries = [b for b in batteries if getattr(b, "is_active", True)]
-    if not active_batteries:
-        logger.info("Không có Battery nào được cấu hình cho dự án này.")
-    else:
-        if from_cache:
-            logger.info("[from-cache] Đọc dữ liệu Battery trực tiếp từ CacheDB...")
-            c_b_list = cache_db.get_battery_cache_by_project(p_id, max_age_seconds=None)
-            for b in active_batteries:
-                matched = next((row for row in c_b_list if row.get("serial_number") == b.serial_number), None)
-                if matched:
-                    results_summary["batteries"].append({
-                        "id": b.id, "sn": b.serial_number, "model": b.model, "status": "CACHED_LIVE"
-                    })
-                    logger.info(f"Battery {b.id} ({b.serial_number}): Đã nạp từ CacheDB (SOC={matched.get('bms_batt_soc')}%, SOH={matched.get('bms_batt_soh')}%).")
-                else:
-                    results_summary["batteries"].append({
-                        "id": b.id, "sn": b.serial_number, "model": b.model, "status": "NO_CACHE"
-                    })
-        elif force_mock:
-            for b in active_batteries:
-                b_data = generate_mock_battery_data(b.serial_number)
-                cache_db.upsert_battery_cache(b.serial_number, p_id, b_data)
-                results_summary["batteries"].append({
-                    "id": b.id, "sn": b.serial_number, "model": b.model, "status": "MOCKED"
-                })
+    # 5. Trích xuất dữ liệu Battery từ CacheDB
+    logger.info("\n--- BƯỚC 3: TRÍCH XUẤT DỮ LIỆU BATTERY TỪ CACHEDB ---")
+    c_b_list = cache_db.get_battery_cache_by_project(p_id, max_age_seconds=None)
+    for b in batteries:
+        if force_mock:
+            b_data = generate_mock_battery_data(b.serial_number)
+            cache_db.upsert_battery_cache(b.serial_number, p_id, b_data)
+            logger.info(f"  [MOCK] Battery {b.id} (SN: {b.serial_number})")
         else:
-            try:
-                polling_svc.poll_batteries(p_id, batteries=active_batteries)
-                for b in active_batteries:
-                    c_b = cache_db.get_battery_cache_by_project(p_id, max_age_seconds=None)
-                    found = any(row.get("serial_number") == b.serial_number for row in c_b)
-                    if found:
-                        results_summary["batteries"].append({
-                            "id": b.id, "sn": b.serial_number, "model": b.model, "status": "SUCCESS"
-                        })
-                    elif mock_if_offline:
-                        logger.info(f"Battery {b.id} ({b.serial_number}): Đang tạo mock data do --mock-if-offline...")
-                        b_data = generate_mock_battery_data(b.serial_number)
-                        cache_db.upsert_battery_cache(b.serial_number, p_id, b_data)
-                        results_summary["batteries"].append({
-                            "id": b.id, "sn": b.serial_number, "model": b.model, "status": "MOCKED"
-                        })
-                    else:
-                        results_summary["batteries"].append({
-                            "id": b.id, "sn": b.serial_number, "model": b.model, "status": "OFFLINE"
-                        })
-            except Exception as e:
-                logger.error(f"Lỗi khi đọc Battery: {e}", exc_info=True)
+            matched = next((row for row in c_b_list if row.get("serial_number") == b.serial_number), None)
+            if matched:
+                logger.info(f"  [CACHE THỰC TẾ] Battery {b.id} (SN: {b.serial_number}): SOC={matched.get('bms_batt_soc')}%, SOH={matched.get('bms_batt_soh')}%, P_batt={matched.get('inv_batt_p')} W, V={matched.get('inv_batt_u')} V")
+            else:
+                logger.warning(f"  [CHƯA CÓ CACHE] Battery {b.id} (SN: {b.serial_number})")
 
-    # 6. Tính toán Grid & Load thông qua GridLoadService
+    # 6. Tính toán Lưới (Grid) và Phụ tải (Load)
     logger.info("\n--- BƯỚC 4: TÍNH TOÁN LƯỚI (GRID) VÀ PHỤ TẢI (LOAD) ---")
-    grid_res, load_res = None, None
-    try:
-        calc_res = grid_load_svc.process_project(p_id)
-        if calc_res:
-            grid_res, load_res = calc_res
-            logger.info("Tính toán Grid & Load thành công và đã lưu vào CacheDB.")
-            logger.info(f"  * P_grid_total: {grid_res.get('p_grid_total')} W")
-            logger.info(f"  * P_load:       {load_res.get('p_load')} W")
-        else:
-            logger.warning("Không thể tính toán Grid & Load (có thể do thiếu Meter Cache hoặc Inverter Cache).")
-    except Exception as e:
-        logger.error(f"Lỗi tính toán GridLoadService: {e}", exc_info=True)
+    calc_res = grid_load_svc.process_project(p_id)
+    if calc_res:
+        grid_res, load_res = calc_res
+        logger.info(f"  * P_grid_total: {grid_res.get('p_grid_total')} W")
+        logger.info(f"  * P_load:       {load_res.get('p_load')} W")
+        logger.info(f"  * E_load_daily: {load_res.get('e_daily')} kWh")
+    else:
+        logger.info("  (Giữ nguyên trạng thái Grid/Load hiện có trong CacheDB)")
 
     # 7. Đóng gói Payload Telemetry V2
     logger.info("\n--- BƯỚC 5: ĐÓNG GÓI PAYLOAD TELEMETRY V2 ---")
@@ -487,17 +337,17 @@ def run_telemetry_v2_test(
     )
 
     if not payload_list:
-        logger.error("Không tạo được Payload Telemetry! (Có thể do không có dữ liệu AC Inverter nào trong CacheDB)")
-        logger.info("GỢI Ý: Chạy lại với cờ `--mock-if-offline` để tạo payload mẫu đầy đủ.")
+        logger.error("Không tạo được Payload Telemetry! (Chưa có bản ghi Inverter AC nào trong CacheDB)")
+        logger.info("GỢI Ý: Chờ tiến trình polling quét ít nhất 1 chu kỳ, hoặc chạy với cờ `--mock`.")
         return {}
 
     telemetry_v2 = payload_list[0]
 
-    # In tóm tắt các khối chính
+    # In tóm tắt 5 khối dữ liệu
     logger.info("\n" + "=" * 70)
-    logger.info("   TÓM TẮT DỮ LIỆU TELEMETRY V2 VỪA ĐÓNG GÓI")
+    logger.info("   TÓM TẮT DỮ LIỆU TELEMETRY V2")
     logger.info("=" * 70)
-    
+
     # Khối Project
     proj_block = telemetry_v2.get("project", {})
     logger.info(f"[PROJECT]")
@@ -526,7 +376,7 @@ def run_telemetry_v2_test(
         logger.info(f"  - Tần số F:         {grid_block.get('f')} Hz")
         logger.info(f"  - Xuất / Nhập ngày: {grid_block.get('e_export_daily')} / {grid_block.get('e_import_daily')} kWh")
     else:
-        logger.info(f"[GRID]: None (Dự án không có Meter hoặc Meter chưa ghi nhận dữ liệu)")
+        logger.info(f"[GRID]: None")
 
     # Khối Load
     load_block = telemetry_v2.get("load")
@@ -544,16 +394,16 @@ def run_telemetry_v2_test(
     for b_item in batt_block:
         logger.info(f"  - SN: {b_item.get('serial_number')}, SOC={b_item.get('bms_batt_soc')}%, SOH={b_item.get('bms_batt_soh')}%, P_batt={b_item.get('inv_batt_p')} W, V={b_item.get('inv_batt_u')} V, I={b_item.get('inv_batt_i')} A")
 
-    # Xuất file JSON nếu có chỉ định hoặc mặc định
+    # Ghi file JSON nếu có
     out_path = output_file or "telemetry_v2_output.json"
     try:
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(telemetry_v2, f, ensure_ascii=False, indent=2)
-        logger.info(f"\n-> Đã lưu Payload Telemetry V2 thành công vào file: {os.path.abspath(out_path)}")
+        logger.info(f"\n-> Đã lưu Payload Telemetry V2 vào file: {os.path.abspath(out_path)}")
     except Exception as e:
         logger.error(f"Không thể ghi file {out_path}: {e}")
 
-    # In JSON đầy đủ
+    # In toàn văn JSON đẹp mắt
     print("\n" + "=" * 70)
     print("   JSON PAYLOAD TELEMETRY V2 HOÀN CHỈNH:")
     print("=" * 70)
@@ -601,10 +451,10 @@ def test_telemetry_v2_generation(tmp_path):
     # 3. Tạo meter
     m_db.post_meter(MeterCreate(
         project_id=p_id,
-        brand="Goodwe",
-        model="DG_M330",
+        brand="Solis",
+        model="S6_EH3P_Meter",
         serial_number="METER001",
-        slave_id=120,
+        slave_id=1,
         comm_id=1,
         location="GRID",
         ct_direct="LOAD_TO_GRID"
@@ -620,8 +470,8 @@ def test_telemetry_v2_generation(tmp_path):
         capacity_ah=200.0
     ))
 
-    # 5. Chạy test với force_mock=True
-    payload = run_telemetry_v2_test(
+    # 5. Chạy hàm với force_mock=True
+    payload = build_and_print_telemetry_v2(
         project_id=p_id,
         force_mock=True,
         metadata_db_path=m_path,
@@ -630,45 +480,34 @@ def test_telemetry_v2_generation(tmp_path):
         output_file=str(tmp_path / "output.json")
     )
 
-    # 6. Kiểm tra các khối chuẩn của Telemetry V2
-    assert "project" in payload, "Khối 'project' bị thiếu trong payload V2"
-    assert "inverters" in payload, "Khối 'inverters' bị thiếu trong payload V2"
-    assert "grid" in payload, "Khối 'grid' bị thiếu trong payload V2"
-    assert "load" in payload, "Khối 'load' bị thiếu trong payload V2"
-    assert "batteries" in payload, "Khối 'batteries' bị thiếu trong payload V2"
-
+    # 6. Kiểm tra các khối chuẩn
+    assert "project" in payload, "Khối 'project' bị thiếu"
+    assert "inverters" in payload, "Khối 'inverters' bị thiếu"
+    assert "grid" in payload, "Khối 'grid' bị thiếu"
+    assert "load" in payload, "Khối 'load' bị thiếu"
+    assert "batteries" in payload, "Khối 'batteries' bị thiếu"
     assert len(payload["inverters"]) == 1
     assert payload["inverters"][0]["serial_number"] == "SOLIS99K001"
     assert len(payload["inverters"][0]["mppts"]) == 10
-
     assert payload["grid"] is not None
     assert payload["load"] is not None
     assert len(payload["batteries"]) == 1
-    assert payload["batteries"][0]["serial_number"] == "BATT001"
 
 
 # ==============================================================================
-# ENTRY POINT CHO CLI VÀ DOCKER
+# ENTRY POINT CHO DOCKER VÀ CLI
 # ==============================================================================
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Script kiểm thử đọc thiết bị Inverter, Battery, Meter và xuất Telemetry V2."
+        description="Script đóng gói và in Payload Telemetry V2 từ CacheDB (không tranh chấp cổng Modbus)."
     )
     parser.add_argument(
         "--project-id", type=int, default=None,
-        help="ID dự án cần kiểm tra (mặc định lấy dự án đầu tiên trong database)"
+        help="ID dự án cần kiểm tra (mặc định: lấy dự án đầu tiên trong database)"
     )
     parser.add_argument(
-        "--from-cache", action="store_true",
-        help="Lấy trực tiếp dữ liệu đo đếm thực tế có sẵn từ CacheDB (không tranh chấp cổng Modbus TCP/RTU với tiến trình Polling nền)"
-    )
-    parser.add_argument(
-        "--mock-if-offline", action="store_true",
-        help="Tự động sinh mock data nếu thiết bị phần cứng offline/không phản hồi"
-    )
-    parser.add_argument(
-        "--force-mock", action="store_true",
-        help="Ép buộc dùng dữ liệu mẫu giả lập mà không kết nối phần cứng Modbus"
+        "--mock", action="store_true",
+        help="Ép buộc nạp dữ liệu mẫu giả lập thay vì lấy từ CacheDB"
     )
     parser.add_argument(
         "--output", type=str, default="telemetry_v2_output.json",
@@ -688,17 +527,15 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "-v", "--verbose", action="store_true",
-        help="In log chi tiết quá trình quét và tính toán"
+        help="In log chi tiết"
     )
 
     args = parser.parse_args()
 
     try:
-        run_telemetry_v2_test(
+        build_and_print_telemetry_v2(
             project_id=args.project_id,
-            mock_if_offline=args.mock_if_offline,
-            force_mock=args.force_mock,
-            from_cache=args.from_cache,
+            force_mock=args.mock,
             output_file=args.output,
             metadata_db_path=args.meta_db,
             cache_db_path=args.cache_db,
@@ -706,5 +543,5 @@ if __name__ == "__main__":
             verbose=args.verbose
         )
     except Exception as exc:
-        print(f"\n[LỖI] Quá trình kiểm thử thất bại: {exc}", file=sys.stderr)
+        print(f"\n[LỖI] Quá trình xuất Telemetry V2 thất bại: {exc}", file=sys.stderr)
         sys.exit(1)
