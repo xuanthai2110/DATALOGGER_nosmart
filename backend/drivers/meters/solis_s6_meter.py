@@ -90,7 +90,9 @@ class MeterSoliss6meter(MeterDriverBase):
                 # PF & Freq
                 pf_raw = regs[30]
                 result["pf"] = round((pf_raw - 65536 if pf_raw >= 32768 else pf_raw) * 0.01, 2)
-                result["freq"] = round(regs[31] * 0.01, 2)
+                f_val = round(regs[31] * 0.01, 2)
+                result["freq"] = f_val
+                result["f"] = f_val  # Đồng bộ key 'f' cho CacheDB và GridLoadService
 
                 # Điện năng 2 chiều
                 result["e_pt_import"] = round(((regs[32] << 16) | regs[33]) * 0.01, 2)
@@ -136,3 +138,4 @@ class MeterSoliss6meter(MeterDriverBase):
 MeterSoliss6eh3p = MeterSoliss6meter
 MeterSoliss6eh3p10k = MeterSoliss6meter
 MeterSoliss6eh3p999k10nvydh = MeterSoliss6meter
+MeterSoliss6eh3pmeter = MeterSoliss6meter

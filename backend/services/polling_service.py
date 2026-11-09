@@ -190,12 +190,12 @@ class PollingService:
             return None
         
         # Sanitize for filename: brand_model.py (Sungrow_SG110CX -> sungrow_sg110cx.py)
-        clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
-        clean_model = model.lower().replace(" ", "_").replace("-", "_")
+        clean_brand = brand.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
+        clean_model = model.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
         module_name = f"backend.drivers.inverters.{clean_brand}_{clean_model}"
         
         # Sanitize for classname: Brandmodel (Sungrow_SG110CX -> Sungrowsg110cx)
-        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
+        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "").replace(".", "")
         class_name = f"{brand.capitalize()}{clean_model_class}"
         
         try:
@@ -614,11 +614,11 @@ class PollingService:
             return None
         
         # Mapping: brand_model.py (Acrel_DTSD1352 -> acrel_dtsd1352.py)
-        clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
-        clean_model = model.lower().replace(" ", "_").replace("-", "_")
+        clean_brand = brand.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
+        clean_model = model.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
         module_name = f"backend.drivers.meters.{clean_brand}_{clean_model}"
         
-        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
+        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "").replace(".", "")
         class_name = f"Meter{brand.capitalize()}{clean_model_class}"
         
         try:
@@ -636,11 +636,11 @@ class PollingService:
         if not brand or not model:
             return None
         
-        clean_brand = brand.lower().replace(" ", "_").replace("-", "_")
-        clean_model = model.lower().replace(" ", "_").replace("-", "_")
+        clean_brand = brand.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
+        clean_model = model.lower().replace(" ", "_").replace("-", "_").replace(".", "_")
         module_name = f"backend.drivers.batteries.{clean_brand}_{clean_model}"
         
-        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "")
+        clean_model_class = model.lower().replace(" ", "").replace("-", "").replace("_", "").replace(".", "")
         class_name = f"Battery{brand.capitalize()}{clean_model_class}"
         
         try:
