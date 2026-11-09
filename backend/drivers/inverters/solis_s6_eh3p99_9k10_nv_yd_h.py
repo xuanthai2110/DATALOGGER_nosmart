@@ -5,7 +5,7 @@ Tài liệu tham chiếu: RS485_MODBUS(ESINV-33000ID) Hybrid Inverter Ver 3.4.
 Datasheet: Solis S6-EH3P(75K-125K) Series - Model 99.9K:
 - Rated AC Output Power: 99.9 kW / 99.9 kVA (3 Phase)
 - Max usable PV input power: 200.0 kWp
-- 10 MPPT (10 x 42A), 20 Strings (2 Strings/MPPT)
+- 10 MPPT (PV1 ~ PV10), 10 Strings đo lường trực tiếp
 - 2 Cổng Pin lưu trữ (Battery Ports)
 """
 
@@ -33,8 +33,8 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
         self.capacity_kw = 99.9
         self.rate_dc_kwp = 200.0
         self.mppt_count = 10
-        self.string_count = 20
-        self.strings_per_mppt = 2
+        self.string_count = 10
+        self.strings_per_mppt = 1
         self.phase_count = 3
 
     # =========================================================
@@ -98,7 +98,7 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
             ],
             "string": [
                 {"name": f"string_{i}_current", "address": None, "length": 1, "type": "uint16", "scale": 0.1}
-                for i in range(1, 21)
+                for i in range(1, 11)
             ],
             "errors": [
                 {"name": "state_id", "address": 33121, "length": 1, "type": "uint16", "scale": None},
@@ -315,18 +315,13 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
 
     def read_string(self) -> Dict[str, Any]:
         """
-        Tương thích interface BaseDriver:
-        Mỗi MPPT nối tối đa 2 strings song song (tổng 20 strings).
-        Dòng mỗi string ước tính bằng dòng MPPT / 2.
+        Đọc dòng điện của 10 chuỗi pin (tương ứng trực tiếp 10 MPPT từ thanh ghi PV 1 ~ 10).
         """
         dc = self.read_dc()
-        res: Dict[str, Any] = {}
-        for i in range(1, 11):
-            mppt_cur = dc.get(f"mppt_{i}_current", 0.0)
-            half_cur = round(mppt_cur / 2.0, 2)
-            res[f"string_{2*i-1}_current"] = half_cur
-            res[f"string_{2*i}_current"] = half_cur
-        return res
+        return {
+            f"string_{i}_current": dc.get(f"mppt_{i}_current", 0.0)
+            for i in range(1, 11)
+        }
 
     def read_stat(self) -> Dict[str, Any]:
         """
