@@ -213,6 +213,7 @@ def run_telemetry_v2_test(
     project_id: Optional[int] = None,
     mock_if_offline: bool = False,
     force_mock: bool = False,
+    from_cache: bool = False,
     output_file: Optional[str] = None,
     metadata_db_path: Optional[str] = None,
     cache_db_path: Optional[str] = None,
@@ -285,7 +286,21 @@ def run_telemetry_v2_test(
     logger.info("\n--- BƯỚC 1: ĐỌC DỮ LIỆU INVERTER ---")
     active_inverters = [inv for inv in inverters if getattr(inv, "is_active", True)]
     
-    if force_mock:
+    if from_cache:
+        logger.info("[from-cache] Đọc dữ liệu Inverter trực tiếp từ CacheDB (không chiếm dụng cổng truyền thông)...")
+        for inv in active_inverters:
+            cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
+            if cached_ac:
+                results_summary["inverters"].append({
+                    "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED_LIVE"
+                })
+                logger.info(f"Inverter {inv.id} ({inv.serial_number}): Đã nạp thành công từ CacheDB (P_ac={cached_ac.get('P_ac')} W).")
+            else:
+                results_summary["inverters"].append({
+                    "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "NO_CACHE"
+                })
+                logger.warning(f"Inverter {inv.id} ({inv.serial_number}): Chưa có dữ liệu trong CacheDB.")
+    elif force_mock:
         logger.info("[force-mock] Chế độ ép buộc giả lập dữ liệu Inverter.")
         for inv in active_inverters:
             ac_d, mppt_list, str_list, err_d = generate_mock_inverter_data(inv)
@@ -312,12 +327,11 @@ def run_telemetry_v2_test(
                     })
                 logger.info(f"Đọc thành công {len(batch.ac_data)} Inverters từ thiết bị thực tế.")
             else:
-                logger.warning("Không nhận được dữ liệu AC từ thiết bị phần cứng (Offline hoặc Timeout).")
+                logger.warning("Không nhận được dữ liệu AC từ thiết bị phần cứng (Offline hoặc Timeout do cổng bận).")
                 for inv in active_inverters:
-                    # Kiểm tra xem trong cache đã có chưa
                     cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
                     if cached_ac:
-                        logger.info(f"Inverter {inv.id} ({inv.serial_number}): Sử dụng dữ liệu cache trước đó.")
+                        logger.info(f"Inverter {inv.id} ({inv.serial_number}): Tự động sử dụng dữ liệu CacheDB hiện có.")
                         results_summary["inverters"].append({
                             "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED"
                         })
@@ -339,7 +353,13 @@ def run_telemetry_v2_test(
                             "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "OFFLINE"
                         })
         except Exception as e:
-            logger.error(f"Lỗi khi quét Inverter: {e}", exc_info=True)
+            logger.error(f"Lỗi khi quét Inverter qua phần cứng: {e}. Thử fallback về dữ liệu CacheDB...")
+            for inv in active_inverters:
+                cached_ac = cache_db.get_ac_cache(inv.id, max_age_seconds=None)
+                if cached_ac:
+                    results_summary["inverters"].append({
+                        "id": inv.id, "sn": inv.serial_number, "model": inv.model, "status": "CACHED_FALLBACK"
+                    })
 
     # 4. Quét Meter
     logger.info("\n--- BƯỚC 2: ĐỌC DỮ LIỆU METER ---")
@@ -347,7 +367,20 @@ def run_telemetry_v2_test(
     if not active_meters:
         logger.info("Không có Meter nào được cấu hình cho dự án này.")
     else:
-        if force_mock:
+        if from_cache:
+            logger.info("[from-cache] Đọc dữ liệu Meter trực tiếp từ CacheDB...")
+            for m in active_meters:
+                c_m = cache_db.get_meter_cache(m.id, max_age_seconds=None)
+                if c_m:
+                    results_summary["meters"].append({
+                        "id": m.id, "sn": m.serial_number, "model": m.model, "status": "CACHED_LIVE"
+                    })
+                    logger.info(f"Meter {m.id} ({m.serial_number}): Đã nạp thành công từ CacheDB (P_total={c_m.get('P_total') or c_m.get('p_total')} W).")
+                else:
+                    results_summary["meters"].append({
+                        "id": m.id, "sn": m.serial_number, "model": m.model, "status": "NO_CACHE"
+                    })
+        elif force_mock:
             for m in active_meters:
                 m_data = generate_mock_meter_data()
                 cache_db.upsert_meter_cache(m.id, p_id, m_data)
@@ -383,7 +416,21 @@ def run_telemetry_v2_test(
     if not active_batteries:
         logger.info("Không có Battery nào được cấu hình cho dự án này.")
     else:
-        if force_mock:
+        if from_cache:
+            logger.info("[from-cache] Đọc dữ liệu Battery trực tiếp từ CacheDB...")
+            c_b_list = cache_db.get_battery_cache_by_project(p_id, max_age_seconds=None)
+            for b in active_batteries:
+                matched = next((row for row in c_b_list if row.get("serial_number") == b.serial_number), None)
+                if matched:
+                    results_summary["batteries"].append({
+                        "id": b.id, "sn": b.serial_number, "model": b.model, "status": "CACHED_LIVE"
+                    })
+                    logger.info(f"Battery {b.id} ({b.serial_number}): Đã nạp từ CacheDB (SOC={matched.get('bms_batt_soc')}%, SOH={matched.get('bms_batt_soh')}%).")
+                else:
+                    results_summary["batteries"].append({
+                        "id": b.id, "sn": b.serial_number, "model": b.model, "status": "NO_CACHE"
+                    })
+        elif force_mock:
             for b in active_batteries:
                 b_data = generate_mock_battery_data(b.serial_number)
                 cache_db.upsert_battery_cache(b.serial_number, p_id, b_data)
@@ -612,6 +659,10 @@ if __name__ == "__main__":
         help="ID dự án cần kiểm tra (mặc định lấy dự án đầu tiên trong database)"
     )
     parser.add_argument(
+        "--from-cache", action="store_true",
+        help="Lấy trực tiếp dữ liệu đo đếm thực tế có sẵn từ CacheDB (không tranh chấp cổng Modbus TCP/RTU với tiến trình Polling nền)"
+    )
+    parser.add_argument(
         "--mock-if-offline", action="store_true",
         help="Tự động sinh mock data nếu thiết bị phần cứng offline/không phản hồi"
     )
@@ -647,6 +698,7 @@ if __name__ == "__main__":
             project_id=args.project_id,
             mock_if_offline=args.mock_if_offline,
             force_mock=args.force_mock,
+            from_cache=args.from_cache,
             output_file=args.output,
             metadata_db_path=args.meta_db,
             cache_db_path=args.cache_db,
