@@ -215,13 +215,13 @@ class GridLoadService:
         calc_e_load_daily = max(0.0, round(e_inv_daily_total + e_import_daily - e_export_daily, 2))
         final_e_load_daily = round(_num(raw_e_load_daily), 2) if (raw_e_load_daily is not None and _num(raw_e_load_daily) > 0) else calc_e_load_daily
 
-        # Backup Load (Nếu có đọc được từ Inverter/Meter)
+        # Backup Load (Nếu có đọc được từ Inverter/Meter, theo spec p_backup_a..c >= 0)
         p_bk_phase = None
         s_bk = None
         if raw_p_backup is not None:
-            val_bk = _num(raw_p_backup)
+            val_bk = max(0.0, _num(raw_p_backup))
             p_bk_phase = round(val_bk / 3.0, 2)
-            s_bk = abs(val_bk)
+            s_bk = round(val_bk, 2)
 
         # Tính S_total nếu không có S từ meter
         if s_meter is not None and s_meter > 0:

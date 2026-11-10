@@ -300,7 +300,10 @@ def build_and_print_telemetry_v2(
         else:
             c_m = cache_db.get_meter_cache(m.id, max_age_seconds=None)
             if c_m:
-                logger.info(f"  [CACHE THỰC TẾ] Meter {m.id} (SN: {m.serial_number}): P_total={c_m.get('P_total') or c_m.get('p_total')} W, U_a={c_m.get('V_a') or c_m.get('v_a')} V, F={c_m.get('F') or c_m.get('f')} Hz")
+                p_disp = c_m.get('P_total') if c_m.get('P_total') is not None else c_m.get('p_total')
+                u_disp = c_m.get('V_a') if c_m.get('V_a') is not None else c_m.get('v_a')
+                f_disp = c_m.get('F') if c_m.get('F') is not None else c_m.get('f')
+                logger.info(f"  [CACHE THỰC TẾ] Meter {m.id} (SN: {m.serial_number}): P_total={p_disp} W, U_a={u_disp} V, F={f_disp} Hz")
             else:
                 logger.warning(f"  [CHƯA CÓ CACHE] Meter {m.id} (SN: {m.serial_number})")
 
