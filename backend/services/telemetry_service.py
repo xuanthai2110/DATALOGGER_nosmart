@@ -30,6 +30,11 @@ class TelemetryService:
         total_e_total = 0.0
         temp_list = []
         
+        has_master = any(bool(getattr(inv, "is_master", False)) for inv in inverters_meta)
+        master_e_daily = None
+        master_e_monthly = None
+        master_e_total = None
+        
         inverters_json = []
         # Priority mapping for project severity
         severity_priority = {"DISCONNECT": 3, "ERROR": 4, "WARNING": 2, "STABLE": 1}
@@ -37,6 +42,7 @@ class TelemetryService:
 
         for inv in inverters_meta:
             inv_id = inv.id
+            is_inv_master = bool(getattr(inv, "is_master", False))
             
             # AC Data (from Cache)
             ac = cache_db.get_ac_cache(inv_id)
@@ -44,6 +50,12 @@ class TelemetryService:
             
             # Totals
             total_p_ac += self._num(ac.get("P_ac"))
+            
+            if is_inv_master:
+                master_e_daily = self._num(ac.get("E_daily"))
+                master_e_monthly = self._num(ac.get("E_monthly"))
+                master_e_total = self._num(ac.get("E_total"))
+                
             total_e_daily += self._num(ac.get("E_daily"))
             total_e_monthly += self._num(ac.get("E_monthly"))
             total_e_total += self._num(ac.get("E_total"))
@@ -201,13 +213,25 @@ class TelemetryService:
 
         # Final Project Summary
         avg_temp = round(sum(temp_list) / len(temp_list), 1) if temp_list else 0.0
+
+        # Nếu dự án cấu hình Inverter Master (hệ song song Parallel Master / Slave),
+        # sản lượng tích lũy của dự án lấy trực tiếp từ con Master, tránh cộng đúp
+        if has_master and master_e_daily is not None:
+            proj_e_daily = master_e_daily
+            proj_e_monthly = master_e_monthly if master_e_monthly is not None else total_e_monthly
+            proj_e_total = master_e_total if master_e_total is not None else total_e_total
+        else:
+            proj_e_daily = total_e_daily
+            proj_e_monthly = total_e_monthly
+            proj_e_total = total_e_total
+
         project_json = {
             "Temp_C": avg_temp,
             "P_ac": round(total_p_ac, 2),
             "P_dc": round(total_p_dc, 2),
-            "E_daily": round(total_e_daily, 2),
-            "E_monthly": round(total_e_monthly, 2),
-            "E_total": round(total_e_total, 2),
+            "E_daily": round(proj_e_daily, 2),
+            "E_monthly": round(proj_e_monthly, 2),
+            "E_total": round(proj_e_total, 2),
             "severity": project_severity,
             "created_at": payload_created_at
         }

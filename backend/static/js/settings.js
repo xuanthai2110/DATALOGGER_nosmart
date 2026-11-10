@@ -268,44 +268,31 @@ function renderInvertersByProject() {
 
     if (filtered.length === 0) {
 
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; opacity:0.5;">Dự án này chưa có Inverter nào.</td></tr>';
-
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; opacity:0.5;">Dự án này chưa có Inverter nào.</td></tr>';
     } else {
-
         tbody.innerHTML = filtered.map(inv => {
-
             const isActive = inv.is_active === true || inv.is_active === 1 || inv.is_active === "true";
-
+            const isMaster = inv.is_master === true || inv.is_master === 1 || inv.is_master === "true";
             const statusBadge = isActive 
-
                 ? '<span style="color:var(--success); font-weight:600;"><i class="fas fa-check-circle"></i> Hoạt động</span>' 
-
                 : '<span style="color:var(--danger); font-weight:600;"><i class="fas fa-times-circle"></i> Ngưng hoạt động</span>';
+            const roleBadge = isMaster
+                ? '<span style="color:#f59e0b; background:rgba(245,158,11,0.15); padding:2px 8px; border-radius:4px; font-weight:700; font-size:11px; border:1px solid #f59e0b;"><i class="fas fa-crown"></i> MASTER</span>'
+                : '<span style="color:var(--text-muted, #94a3b8); font-size:11px;">SLAVE</span>';
 
             return `
-
             <tr>
-
                 <td><strong style="color:var(--primary); font-size:12px;">#${inv.id}</strong></td>
-
                 <td>${inv.serial_number}</td>
-
                 <td>${inv.slave_id}</td>
-
+                <td>${roleBadge}</td>
                 <td>${statusBadge}</td>
-
                 <td class="action-btns">
-
                     <button class="action-btn edit" onclick="editInverter(${inv.id})" title="Sửa"><i class="fas fa-edit"></i></button>
-
                     <button class="action-btn delete" onclick="deleteInverter(${inv.id})" title="Xóa"><i class="fas fa-trash"></i></button>
-
                 </td>
-
             </tr>
-
             `;
-
         }).join('');
 
     }
@@ -335,6 +322,7 @@ async function saveInverter() {
     
 
     const isActiveVal = document.getElementById('inv-is-active').value === "true";
+    const isMasterVal = document.getElementById('inv-is-master') ? (document.getElementById('inv-is-master').value === "true") : false;
 
     let usageEndVal = document.getElementById('inv-usage-end').value || null;
 
@@ -379,7 +367,7 @@ async function saveInverter() {
         firmware_version: document.getElementById('inv-firmware').value || null,
 
         is_active: isActiveVal,
-
+        is_master: isMasterVal,
         replaced_by_id: replacedByVal ? parseInt(replacedByVal) : null,
 
         usage_start_at: document.getElementById('inv-usage-start').value || null,
@@ -485,6 +473,10 @@ function editInverter(invOrId) {
 
     const isActive = inv.is_active === true || inv.is_active === 1 || inv.is_active === "true";
     document.getElementById('inv-is-active').value = isActive ? "true" : "false";
+    const isMaster = inv.is_master === true || inv.is_master === 1 || inv.is_master === "true";
+    if (document.getElementById('inv-is-master')) {
+        document.getElementById('inv-is-master').value = isMaster ? "true" : "false";
+    }
     document.getElementById('inv-replaced-by').value = (inv.replaced_by_id !== undefined && inv.replaced_by_id !== null) ? inv.replaced_by_id : "";
     
     let usageStart = formatDateTimeStr(inv.usage_start_at);
@@ -587,7 +579,7 @@ function resetInverterForm() {
     document.getElementById('inv-phase').value = 3;
 
     document.getElementById('inv-is-active').value = "true";
-
+    if (document.getElementById('inv-is-master')) document.getElementById('inv-is-master').value = "false";
     document.getElementById('inv-replaced-by').value = "";
 
     document.getElementById('inv-usage-start').value = "";

@@ -92,6 +92,7 @@ class MetadataDB(BaseDB):
                 rate_dc_kwp REAL,
                 rate_ac_kw REAL,
                 is_active BOOLEAN DEFAULT 1,
+                is_master BOOLEAN DEFAULT 0,
                 replaced_by_id INTEGER,
                 usage_start_at TEXT,
                 usage_end_at TEXT,
@@ -239,6 +240,7 @@ class MetadataDB(BaseDB):
             self._ensure_column(conn, "projects", "sync_status", "sync_status TEXT DEFAULT 'pending'")
             self._ensure_column(conn, "inverters", "sync_status", "sync_status TEXT DEFAULT 'pending'")
             self._ensure_column(conn, "inverters", "comm_id", "comm_id INTEGER")
+            self._ensure_column(conn, "inverters", "is_master", "is_master BOOLEAN DEFAULT 0")
             self._ensure_column(conn, "projects", "server_account_id", "server_account_id INTEGER")
             self._ensure_column(conn, "projects", "telemetry_mode", "telemetry_mode TEXT DEFAULT 'Realtime'")
             self._ensure_column(conn, "projects", "telemetry_version", "telemetry_version TEXT DEFAULT 'v1'")
@@ -425,6 +427,16 @@ class MetadataDB(BaseDB):
                 values = [data_dict[k] for k in keys]
                 cursor.execute(f"INSERT INTO inverters ({', '.join(keys)}) VALUES ({', '.join(placeholders)})", tuple(values))
                 final_id = cursor.lastrowid
+
+            # Nếu inverter này là master, reset is_master của các inverter khác cùng project
+            if data_dict.get("is_master"):
+                proj_id = data_dict.get("project_id")
+                if not proj_id:
+                    p_row = cursor.execute("SELECT project_id FROM inverters WHERE id=?", (final_id,)).fetchone()
+                    if p_row:
+                        proj_id = p_row["project_id"]
+                if proj_id:
+                    cursor.execute("UPDATE inverters SET is_master = 0 WHERE project_id=? AND id != ?", (proj_id, final_id))
             
             conn.commit()
             row = conn.execute("SELECT * FROM inverters WHERE id=?", (final_id,)).fetchone()
@@ -438,6 +450,10 @@ class MetadataDB(BaseDB):
         values.append(inverter_id)
         with self._connect() as conn:
             conn.execute(f"UPDATE inverters SET {', '.join(fields)} WHERE id=?", tuple(values))
+            if data_dict.get("is_master"):
+                p_row = conn.execute("SELECT project_id FROM inverters WHERE id=?", (inverter_id,)).fetchone()
+                if p_row and p_row["project_id"]:
+                    conn.execute("UPDATE inverters SET is_master = 0 WHERE project_id=? AND id != ?", (p_row["project_id"], inverter_id))
             conn.commit()
 
     def update_inverter_sync(self, inverter_id: int, server_id: Optional[int] = None, server_request_id: Optional[int] = None, status: str = 'pending'):

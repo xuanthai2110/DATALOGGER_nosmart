@@ -307,6 +307,7 @@
                                         <th>ID</th>
                                         <th>SN</th>
                                         <th>Slave</th>
+                                        <th>Vai trò</th>
                                         <th>Trạng thái</th>
                                         <th>Hành động</th>
                                     </tr>
@@ -443,6 +444,12 @@
                                                 <select id="inv-is-active">
                                                     <option value="true">Hoạt động</option>
                                                     <option value="false">Ngưng hoạt động</option>
+                                                </select>
+                                            </div>
+                                            <div class="input-group"><label>Vai trò (Song song / Parallel)</label>
+                                                <select id="inv-is-master">
+                                                    <option value="false">Slave / Độc lập</option>
+                                                    <option value="true">Master (Biến tần chủ trạm)</option>
                                                 </select>
                                             </div>
                                             <div class="input-group"><label>Được thay thế bởi Inv ID</label><input

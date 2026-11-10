@@ -88,6 +88,7 @@ def _format_inverter_response(inv) -> dict:
     data = asdict(inv)
     # Ép kiểu is_active về bool chuẩn (True nếu = 1/True, False nếu = 0/False)
     data["is_active"] = bool(inv.is_active) if inv.is_active else False
+    data["is_master"] = bool(getattr(inv, "is_master", False))
     # Bổ sung alias status tương thích Web UI
     data["status"] = "Ngưng hoạt động" if not data["is_active"] else "Đang hoạt động"
 
@@ -129,6 +130,16 @@ def _normalize_inverter_body(body: dict) -> dict:
                 normalized["is_active"] = True
             else:
                 normalized["is_active"] = bool(status_val)
+
+    # 1.1 Ánh xạ trường is_master
+    if "is_master" in normalized and normalized["is_master"] is not None:
+        m_val = normalized["is_master"]
+        if isinstance(m_val, bool):
+            normalized["is_master"] = m_val
+        elif isinstance(m_val, (int, float)):
+            normalized["is_master"] = (m_val != 0)
+        elif isinstance(m_val, str):
+            normalized["is_master"] = m_val.strip().lower() in ("true", "1", "yes", "on", "master")
 
     # 2. Chuẩn hóa datetime & foreign keys
     for field in ("usage_start_at", "usage_end_at"):

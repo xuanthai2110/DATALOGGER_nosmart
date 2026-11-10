@@ -31,6 +31,7 @@ class InverterCreate:
     # ===== Logic =====
     inverter_index: Optional[int] = None
     is_active: bool = True
+    is_master: bool = False
 
     # ===== Lifecycle =====
     usage_start_at: Optional[datetime] = None
@@ -67,6 +68,7 @@ class InverterUpdate:
     # ===== Logic =====
     inverter_index: Optional[int] = None
     is_active: Optional[bool] = None
+    is_master: Optional[bool] = None
 
     # ===== Lifecycle =====
     usage_start_at: Optional[datetime] = None
@@ -106,6 +108,7 @@ class InverterResponse:
     # ===== Logic =====
     inverter_index: Optional[int] = None
     is_active: Optional[bool] = None
+    is_master: Optional[bool] = None
 
     # ===== Lifecycle =====
     usage_start_at: Optional[datetime] = None
@@ -117,5 +120,10 @@ class InverterResponse:
     server_request_id: Optional[int] = None
     sync_status: Optional[str] = None
 
-    # ===== Optional info moved to end to avoid TypeError =====
-    strings_per_mppt: Optional[int] = None
+    def __post_init__(self):
+        if self.is_active is not None:
+            self.is_active = bool(self.is_active)
+        if self.is_master is not None:
+            self.is_master = bool(self.is_master)
+        else:
+            self.is_master = False
