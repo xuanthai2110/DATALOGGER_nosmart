@@ -2,7 +2,7 @@ import time
 import json
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date
 from typing import Dict, Any, List, Optional
 
 import importlib
@@ -513,11 +513,98 @@ class PollingService:
             except Exception:
                 pass
         
+        self._adjust_master_inverter_energy(project_id, active_inverters, batch)
+
         inv_map = {inv.id: (inv.serial_number or str(inv.id)) for inv in active_inverters}
         polled_sns = [inv_map[ac["inverter_id"]] for ac in batch.ac_data if ac["inverter_id"] in inv_map]
         sns_str = "{" + ", ".join(polled_sns) + "}"
         logger.info(f"Project {project_id}: Polled {len(batch.ac_data)} inverters in this batch.{sns_str}")
         return batch
+
+    @staticmethod
+    def _is_same_day(ts_str: Optional[str], target_date: date) -> bool:
+        """Kiểm tra timestamp ISO có thuộc ngày target_date hay không."""
+        if not ts_str:
+            return False
+        try:
+            dt = datetime.fromisoformat(str(ts_str).replace(" ", "T"))
+            return dt.date() == target_date
+        except Exception:
+            return False
+
+    def _adjust_master_inverter_energy(self, project_id: int, active_inverters: List[Any], batch: ProjectPollBatch):
+        """
+        Tách riêng sản lượng của Inverter Master (hệ song song Parallel Master/Slave):
+        Master_E = Master_raw_E - sum(Slaves_E)
+        """
+        master_invs = [inv for inv in active_inverters if getattr(inv, "is_master", False)]
+        slave_invs = [inv for inv in active_inverters if not getattr(inv, "is_master", False)]
+
+        if not master_invs or not slave_invs:
+            return
+
+        master_inv = master_invs[0]
+        master_ac_item = next((ac for ac in batch.ac_data if ac["inverter_id"] == master_inv.id), None)
+        if not master_ac_item:
+            return
+
+        batch_ac_map = {ac["inverter_id"]: ac["data"] for ac in batch.ac_data}
+        today = date.today()
+
+        slaves_e_daily = 0.0
+        slaves_e_total = 0.0
+
+        for s_inv in slave_invs:
+            if s_inv.id in batch_ac_map:
+                s_data = batch_ac_map[s_inv.id]
+                slaves_e_daily += float(s_data.get("e_daily") or 0.0)
+                slaves_e_total += float(s_data.get("e_total") or 0.0)
+            else:
+                # Fallback nếu Slave mất kết nối tạm thời trong chu kỳ hiện tại
+                c_ac = self.cache_db.get_ac_cache(s_inv.id, max_age_seconds=None) if self.cache_db else None
+                if c_ac:
+                    slaves_e_total += float(c_ac.get("E_total") or 0.0)
+                    if self._is_same_day(c_ac.get("updated_at"), today):
+                        slaves_e_daily += float(c_ac.get("E_daily") or 0.0)
+                elif self.realtime_db:
+                    try:
+                        r_ac = self.realtime_db.get_latest_inverter_ac_realtime(s_inv.id)
+                        if r_ac:
+                            slaves_e_total += float(r_ac.E_total or 0.0)
+                            if self._is_same_day(r_ac.created_at, today):
+                                slaves_e_daily += float(r_ac.E_daily or 0.0)
+                    except Exception as e:
+                        logger.debug(f"[PollingService] Fallback realtime error for slave {s_inv.id}: {e}")
+
+        m_data = master_ac_item["data"]
+        raw_m_daily = m_data.get("e_daily")
+        raw_m_total = m_data.get("e_total")
+
+        prev_m_ac = self.cache_db.get_ac_cache(master_inv.id, max_age_seconds=None) if self.cache_db else None
+
+        if raw_m_total is not None:
+            calc_m_total = max(0.0, round(float(raw_m_total) - slaves_e_total, 2))
+            if prev_m_ac and prev_m_ac.get("E_total") is not None:
+                prev_total = float(prev_m_ac["E_total"])
+                # Tránh dao động nhỏ <= 5 kWh do lệch nhịp thanh ghi 1kWh giữa Master và Slave
+                if 0.0 < (prev_total - calc_m_total) <= 5.0:
+                    calc_m_total = prev_total
+            m_data["e_total"] = calc_m_total
+
+        if raw_m_daily is not None:
+            calc_m_daily = max(0.0, round(float(raw_m_daily) - slaves_e_daily, 2))
+            if prev_m_ac and prev_m_ac.get("E_daily") is not None and self._is_same_day(prev_m_ac.get("updated_at"), today):
+                prev_daily = float(prev_m_ac["E_daily"])
+                # Tránh dao động nhỏ <= 2 kWh trong ngày do lệch nhịp cập nhật 0.1kWh giữa Master và Slave
+                if 0.0 < (prev_daily - calc_m_daily) <= 2.0:
+                    calc_m_daily = prev_daily
+            m_data["e_daily"] = calc_m_daily
+
+        logger.debug(
+            f"[PollingService] Adjusted Master inv {master_inv.id} energy (Project {project_id}): "
+            f"raw_daily={raw_m_daily} - slaves={slaves_e_daily} => e_daily={m_data.get('e_daily')}; "
+            f"raw_total={raw_m_total} - slaves={slaves_e_total} => e_total={m_data.get('e_total')}"
+        )
 
     def poll_meters(self, project_id: int, meters: List[Any]):
         """Đọc dữ liệu từ Meter (điểm đấu nối lưới) và lưu vào CacheDB."""

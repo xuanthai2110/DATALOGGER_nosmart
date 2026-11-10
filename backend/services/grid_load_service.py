@@ -72,18 +72,8 @@ class GridLoadService:
             (grid_dict, load_dict)
         """
         now_str = datetime.now().isoformat()
-        
-        # Nếu chưa truyền master_inverter_id, thử tìm từ metadata_db nếu có
-        if master_inverter_id is None and self.metadata_db:
-            try:
-                inv_metas = self.metadata_db.get_inverters_by_project(project_id)
-                master_inv = next((inv for inv in inv_metas if getattr(inv, "is_master", False)), None)
-                if master_inv:
-                    master_inverter_id = master_inv.id
-            except Exception as e:
-                logger.warning(f"[GridLoadService] Error resolving master inverter for project {project_id}: {e}")
 
-        # 1. Tổng hợp công suất AC các Inverter thuộc dự án
+        # 1. Tổng hợp công suất & sản lượng AC các Inverter thuộc dự án
         p_inv_total = 0.0
         p_a_inv = 0.0
         p_b_inv = 0.0
@@ -91,22 +81,13 @@ class GridLoadService:
         q_inv_total = 0.0
         e_inv_daily_total = 0.0
         e_inv_total = 0.0
-
-        has_master = False
-        if master_inverter_id is not None:
-            master_ac = next((ac for ac in inverter_ac_rows if ac.get("inverter_id") == master_inverter_id), None)
-            if master_ac:
-                has_master = True
-                e_inv_daily_total = _num(master_ac.get("E_daily"))
-                e_inv_total = _num(master_ac.get("E_total"))
         
         for ac in inverter_ac_rows:
             p_ac = _num(ac.get("P_ac"))
             p_inv_total += p_ac
             q_inv_total += _num(ac.get("Q_ac"))
-            if not has_master:
-                e_inv_daily_total += _num(ac.get("E_daily"))
-                e_inv_total += _num(ac.get("E_total"))
+            e_inv_daily_total += _num(ac.get("E_daily"))
+            e_inv_total += _num(ac.get("E_total"))
             # Pha inverter (nếu có đo từng pha, P_a = V_a * I_a * PF hoặc chia đều)
             v_a, i_a = _num(ac.get("V_a")), _num(ac.get("I_a"))
             v_b, i_b = _num(ac.get("V_b")), _num(ac.get("I_b"))

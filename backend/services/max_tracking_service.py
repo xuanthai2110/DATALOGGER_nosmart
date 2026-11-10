@@ -31,7 +31,11 @@ class MaxTrackingService:
                 record_date = datetime.fromisoformat(latest_mppts[0].created_at).date()
                 if record_date == current_day:
                     self.mppt_max[inverter_id] = {
-                        r.mppt_index: {"Max_V": r.Max_V, "Max_I": r.Max_I, "Max_P": r.Max_P}
+                        r.mppt_index: {
+                            "Max_V": r.Max_V or 0.0,
+                            "Max_I": r.Max_I or 0.0,
+                            "Max_P": round((r.Max_P or 0.0) * 1000.0, 2),
+                        }
                         for r in latest_mppts
                     }
             except Exception as e:

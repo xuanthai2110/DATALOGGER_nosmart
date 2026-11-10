@@ -60,12 +60,20 @@ class EnergyService:
             state["E_monthly"] = round(state["base_monthly"], 2)
             return state
 
-        delta = max(0.0, round(current_e_total - (state["last_snap_total"] or 0.0), 2))
-        
-        # Chống nhảy số ảo (> 100kWh trong 10s là bất thường)
-        if delta > 100.0:
-            logger.warning(f"Abnormal large delta on inv {inverter_id}: {delta}. Capping.")
+        last_snap = state["last_snap_total"] or 0.0
+        if last_snap > 0 and (last_snap - current_e_total) > 50.0:
+            logger.info(
+                f"EnergyService: Re-anchoring last_snap_total for inv {inverter_id} "
+                f"from {last_snap} to {current_e_total} (mode change / reset)."
+            )
+            state["last_snap_total"] = current_e_total
             delta = 0.0
+        else:
+            delta = max(0.0, round(current_e_total - last_snap, 2))
+            # Chống nhảy số ảo (> 100kWh trong 10s là bất thường)
+            if delta > 100.0:
+                logger.warning(f"Abnormal large delta on inv {inverter_id}: {delta}. Capping.")
+                delta = 0.0
 
         state["current_delta"] = delta
         state["E_monthly"] = round(state["base_monthly"] + delta, 2)

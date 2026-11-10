@@ -101,19 +101,11 @@ class EVNTelemetryService:
 
         p_inv_out = 0.0
         e_daily_total = 0.0
-        master_inv = next((inv for inv in active_invs if getattr(inv, "is_master", False)), None)
-
         for inv_id in inverter_ids:
             ac = self.cache_db.get_ac_cache(inv_id)
             if ac:
                 p_inv_out += float(ac.get("P_ac") or 0.0)
-                if not master_inv:
-                    e_daily_total += float(ac.get("E_daily") or 0.0)
-
-        if master_inv:
-            master_ac = self.cache_db.get_ac_cache(master_inv.id)
-            if master_ac:
-                e_daily_total = float(master_ac.get("E_daily") or 0.0)
+                e_daily_total += float(ac.get("E_daily") or 0.0)
 
         e_yday = self.realtime_db.get_yesterday_energy_by_project(project_id)
         e_yday_per_inv = self.realtime_db.get_yesterday_energy_per_inverter(project_id)

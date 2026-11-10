@@ -150,18 +150,6 @@ class PersistenceWorker(threading.Thread):
 
             project_aggs = {} # project_id -> {metrics}
 
-            # Lấy danh sách Master Inverter theo từng dự án
-            project_master_ids = {} # proj_id -> master_inverter_id
-            if self.metadata_db:
-                for proj_id in project_inverter_ids.keys():
-                    try:
-                        inv_metas = self.metadata_db.get_inverters_by_project(proj_id)
-                        master_inv = next((inv for inv in inv_metas if getattr(inv, "is_master", False)), None)
-                        if master_inv:
-                            project_master_ids[proj_id] = master_inv.id
-                    except Exception as e:
-                        logger.error(f"Persistence Worker: Error getting master inverter for project {proj_id}: {e}")
-
             # 2. Process Inverter AC & Start Project Aggregation
             ac_records = []
             for ac in ac_rows:
@@ -210,29 +198,14 @@ class PersistenceWorker(threading.Thread):
                     agg["temp_count"] += 1
                 if p_ac_kw is not None:
                     agg["P_ac"] += p_ac_kw
-
-                master_inv_id = project_master_ids.get(proj_id)
-                if master_inv_id is not None:
-                    # Nếu có Master Inverter: Lấy trực tiếp sản lượng từ Master
-                    if inv_id == master_inv_id:
-                        if e_daily is not None:
-                            agg["E_daily"] = e_daily
-                        if delta_e is not None:
-                            agg["delta_E_monthly"] = delta_e
-                        if e_month is not None:
-                            agg["E_monthly"] = e_month
-                        if e_total is not None:
-                            agg["E_total"] = e_total
-                else:
-                    # Chế độ thông thường: Cộng dồn tất cả Inverter
-                    if e_daily is not None:
-                        agg["E_daily"] += e_daily
-                    if delta_e is not None:
-                        agg["delta_E_monthly"] += delta_e
-                    if e_month is not None:
-                        agg["E_monthly"] += e_month
-                    if e_total is not None:
-                        agg["E_total"] += e_total
+                if e_daily is not None:
+                    agg["E_daily"] += e_daily
+                if delta_e is not None:
+                    agg["delta_E_monthly"] += delta_e
+                if e_month is not None:
+                    agg["E_monthly"] += e_month
+                if e_total is not None:
+                    agg["E_total"] += e_total
 
                 agg["count"] += 1
 
