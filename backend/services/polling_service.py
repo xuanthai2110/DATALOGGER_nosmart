@@ -294,17 +294,37 @@ class PollingService:
                 clean = self.normalization.normalize(raw_data, last_data=last_ac, device_id=inv.id)
                 batch.ac_data.append({"inverter_id": inv.id, "data": clean})
 
-                # MPPT & String
-                for i in range(1, inv.mppt_count + 1):
+                # MPPT & String linh hoạt theo cấu hình inverter
+                mppt_count = getattr(inv, "mppt_count", 0) or 0
+                string_count = getattr(inv, "string_count", 0) or 0
+                spm = getattr(inv, "strings_per_mppt", None)
+                if spm is None or spm <= 0:
+                    if mppt_count > 0 and string_count > 0:
+                        spm = max(1, string_count // mppt_count)
+                    else:
+                        spm = 1
+
+                str_global_idx = 1
+                for i in range(1, mppt_count + 1):
                     v_mppt = clean.get(f"mppt_{i}_voltage", 0.0)
                     i_mppt = clean.get(f"mppt_{i}_current", 0.0)
                     batch.mppt_data.append({
                         "inverter_id": inv.id, "mppt_index": i, 
                         "data": {"v_mppt": v_mppt, "i_mppt": i_mppt, "p_mppt": round(v_mppt * i_mppt, 2)}
                     })
-                    for s_idx in [2*i-1, 2*i]:
-                        i_str = clean.get(f"string_{s_idx}_current", 0.0)
-                        batch.string_data.append({"inverter_id": inv.id, "string_id": s_idx, "mppt_id": i, "i_string": i_str})
+                    if spm == 1:
+                        # Trường hợp 1 string / 1 MPPT (như Solis 99.9K 10 MPPT / 10 Strings)
+                        i_str = clean.get(f"string_{i}_current")
+                        if i_str is None or (i_str == 0.0 and i_mppt > 0):
+                            i_str = i_mppt
+                        batch.string_data.append({"inverter_id": inv.id, "string_id": i, "mppt_id": i, "i_string": i_str})
+                    else:
+                        # Trường hợp nhiều string / 1 MPPT (VD: 2 strings / MPPT)
+                        for _ in range(spm):
+                            if string_count <= 0 or str_global_idx <= string_count:
+                                i_str = clean.get(f"string_{str_global_idx}_current", 0.0)
+                                batch.string_data.append({"inverter_id": inv.id, "string_id": str_global_idx, "mppt_id": i, "i_string": i_str})
+                                str_global_idx += 1
 
                 # Error Logic
                 status_code = raw_data.get("state_id", 0)

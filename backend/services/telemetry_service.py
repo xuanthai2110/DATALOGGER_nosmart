@@ -54,25 +54,52 @@ class TelemetryService:
             mppts_cache = cache_db.get_mppt_cache_by_inverter(inv_id)
             strings_cache = cache_db.get_string_cache_by_inverter(inv_id)
             
+            # Xác định số lượng chuỗi trên mỗi MPPT từ cấu hình thiết bị
+            inv_mppt_count = getattr(inv, "mppt_count", 0) or len(mppts_cache) or 1
+            inv_string_count = getattr(inv, "string_count", 0) or 0
+            spm = getattr(inv, "strings_per_mppt", None)
+            if spm is None or spm <= 0:
+                if inv_mppt_count > 0 and inv_string_count > 0:
+                    spm = max(1, inv_string_count // inv_mppt_count)
+                else:
+                    spm = 1
+
             inv_dc_sum = 0.0
             mppt_list = []
             for m in mppts_cache:
                 m_idx = m["mppt_index"]
                 inv_dc_sum += self._num(m.get("P_mppt"))
                 
-                m_strings = [
-                    {
-                        "string_index": s["string_id"],
-                        "I_mppt": self._num(s.get("I_string")),
-                        "Max_I": self._num(s.get("max_I")),
+                # Lọc danh sách string thuộc MPPT m_idx
+                raw_strings = [s for s in strings_cache if s.get("mppt_id") == m_idx]
+                if spm == 1:
+                    # Với hệ thống 1 string / 1 MPPT: Chỉ lấy đúng 1 chuỗi tương ứng MPPT m_idx
+                    matched = next((s for s in raw_strings if s.get("string_id") == m_idx), None)
+                    if not matched and raw_strings:
+                        matched = raw_strings[0]
+                    i_val = self._num(matched.get("I_string")) if matched else self._num(m.get("I_mppt"))
+                    max_i_val = self._num(matched.get("max_I")) if matched else self._num(m.get("Max_I"))
+                    m_strings = [{
+                        "string_index": m_idx,
+                        "I_mppt": i_val,
+                        "Max_I": max_i_val,
                         "created_at": payload_created_at
-                    }
-                    for s in strings_cache if s["mppt_id"] == m_idx
-                ]
+                    }]
+                else:
+                    # Với hệ thống nhiều string / MPPT
+                    m_strings = [
+                        {
+                            "string_index": s["string_id"],
+                            "I_mppt": self._num(s.get("I_string")),
+                            "Max_I": self._num(s.get("max_I")),
+                            "created_at": payload_created_at
+                        }
+                        for s in raw_strings[:spm]
+                    ]
                 
                 mppt_list.append({
                     "mppt_index": m_idx,
-                    "string_on_mppt": m.get("string_on_mppt", 2),
+                    "string_on_mppt": spm,
                     "V_mppt": self._num(m.get("V_mppt")),
                     "I_mppt": self._num(m.get("I_mppt")),
                     "P_mppt": self._num(m.get("P_mppt")),
