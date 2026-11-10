@@ -544,6 +544,7 @@ SOLIS_STATE_MAP = {
     0x0001: {"id_solis": 0x0001, "id_unified": 1, "name": "Vận hành", "severity": "STABLE", "description": "Vận hành bình thường (OpenRun)"},
     0x0002: {"id_solis": 0x0002, "id_unified": 3, "name": "Đang khởi động", "severity": "STABLE", "description": "Đang khởi động mềm (SoftRun)"},
     0x0003: {"id_solis": 0x0003, "id_unified": 1, "name": "Đang phát điện", "severity": "STABLE", "description": "Đang phát điện hòa lưới (Generating)"},
+    0x0004: {"id_solis": 0x0004, "id_unified": 16, "name": "Vận hành độc lập", "severity": "STABLE", "description": "Vận hành độc lập (Off-Grid)"},
     0x1004: {"id_solis": 0x1004, "id_unified": 4, "name": "Mất lưới", "severity": "ERROR", "description": "Dừng do mất lưới điện (Grid off)"},
 
     # Cảnh báo (Warning)

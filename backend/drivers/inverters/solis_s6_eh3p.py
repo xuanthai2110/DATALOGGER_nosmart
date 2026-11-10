@@ -86,9 +86,10 @@ class Soliss6eh3p(BaseDriver):
                 {"name": "mppt_10_current", "address": 34501, "length": 1, "type": "uint16", "scale": 0.1},
             ],
             "errors": [
-                {"name": "state_id", "address": 33121, "length": 1, "type": "uint16", "scale": None},
+                {"name": "state_id", "address": 33095, "length": 1, "type": "uint16", "scale": None},
                 {"name": "fault_code", "address": 33095, "length": 1, "type": "uint16", "scale": None},
                 {"name": "fault_sub_code", "address": 33070, "length": 1, "type": "uint16", "scale": None},
+                {"name": "operating_status", "address": 33121, "length": 1, "type": "uint16", "scale": None},
                 {"name": "inverter_warning", "address": 33339, "length": 1, "type": "uint16", "scale": None},
                 {"name": "drm_status", "address": 33098, "length": 1, "type": "uint16", "scale": None},
             ]
@@ -274,22 +275,40 @@ class Soliss6eh3p(BaseDriver):
         }
 
     def read_states_and_faults(self) -> Dict[str, Any]:
-        """Đọc trạng thái hoạt động và cảnh báo: 33121, 33095, 33070, 33339."""
-        state_id = 0
-        fault_code = 0
+        """Đọc trạng thái hoạt động và cảnh báo: 33095, 33121, 33070, 33339."""
+        data: Dict[str, Any] = {
+            "state_id": 0,
+            "fault_code": 0,
+            "operating_status": 0,
+            "fault_sub_code": 0,
+            "inverter_warning": 0,
+            "drm_status": 0
+        }
 
+        # 33095 ~ 33098 (Inverter Current Status, ..., DRM Status)
+        regs = self._read_input_block(33095, 4)
+        if regs and len(regs) >= 4:
+            st_raw = regs[0]
+            data["state_id"] = st_raw
+            data["fault_code"] = st_raw if st_raw >= 0x1000 else 0
+            data["drm_status"] = regs[3]
+
+        # 33121
         r_status = self._read_input_block(33121, 1)
         if r_status:
-            state_id = r_status[0]
+            data["operating_status"] = r_status[0]
 
-        r_fault = self._read_input_block(33095, 1)
-        if r_fault:
-            fault_code = r_fault[0]
+        # 33070
+        r_sub = self._read_input_block(33070, 1)
+        if r_sub:
+            data["fault_sub_code"] = r_sub[0]
 
-        return {
-            "state_id": state_id,
-            "fault_code": fault_code,
-        }
+        # 33339
+        r_warn = self._read_input_block(33339, 1)
+        if r_warn:
+            data["inverter_warning"] = r_warn[0]
+
+        return data
 
     def read_power(self) -> int:
         """Đọc công suất tác dụng Inverter (Watts) phục vụ cấp phát Zero Export."""

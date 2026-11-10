@@ -339,16 +339,37 @@ class PollingService:
                             status_code = 0
                 
                 if inv.brand.upper() == "SOLIS":
+                    # Fallback bảo vệ nếu state_id vô tình nhận bitmask 33121 mà fault_code lại chứa giá trị thanh ghi 33095
+                    if status_code not in (0, 1, 2, 3, 4) and status_code < 0x1000:
+                        raw_fc = raw_data.get("fault_code", 0)
+                        if raw_fc in (0, 1, 2, 3, 4) or raw_fc >= 0x1000:
+                            status_code = raw_fc
+
                     errors_payload = []
                     state_snapshot = self.fault_service.get_state_snapshot(inv.brand, status_code)
-                    errors_payload.append({
-                        "fault_code": state_snapshot["code"],
-                        "fault_description": state_snapshot["name"],
-                        "repair_instruction": state_snapshot["description"],
-                        "severity": state_snapshot["severity"],
-                        "created_at": batch.timestamp
-                    })
                     
+                    if status_code >= 0x1000:
+                        raw_desc = state_snapshot.get("description", "")
+                        repair_inst = self.fault_service.format_repair_instruction(
+                            inv.brand, status_code, f": {raw_desc}" if raw_desc else ""
+                        )
+                        errors_payload.append({
+                            "fault_code": state_snapshot["code"],
+                            "fault_description": state_snapshot["name"],
+                            "repair_instruction": repair_inst,
+                            "severity": state_snapshot["severity"],
+                            "created_at": batch.timestamp
+                        })
+                    else:
+                        errors_payload.append({
+                            "fault_code": state_snapshot["code"],
+                            "fault_description": state_snapshot["name"],
+                            "repair_instruction": state_snapshot.get("description", ""),
+                            "severity": state_snapshot["severity"],
+                            "created_at": batch.timestamp
+                        })
+                    
+                    # 1. Quét các thanh ghi lỗi cổ điển (3067-3071) nếu có
                     from backend.services.fault_mappings import FAULT_MAPS, UNIFIED_FAULTS
                     fault_regs = ["fault_code_1", "fault_code_2", "fault_code_3", "fault_code_4", "fault_code_5"]
                     solis_map = FAULT_MAPS.get("SOLIS", {})
@@ -370,6 +391,45 @@ class PollingService:
                                             "severity": fault_info["severity"],
                                             "created_at": batch.timestamp
                                         })
+
+                    # 2. Quét cảnh báo từ thanh ghi 33339 (Inverter Warning) và 33121 (Operating Status) của Solis Hybrid
+                    warn_val = raw_data.get("inverter_warning", 0)
+                    if warn_val:
+                        warn_bits = {
+                            0: (6, "Dao động lưới (Grid surge)", "Theo dõi chất lượng lưới điện"),
+                            1: (6, "Cảnh báo quạt trong (Internal Fan)", "Kiểm tra quạt làm mát bên trong"),
+                            3: (6, "Lỗi chống sét AC (AC SPD)", "Kiểm tra module chống sét AC"),
+                            4: (6, "Lỗi chống sét DC (DC SPD)", "Kiểm tra module chống sét DC"),
+                            5: (6, "Cảnh báo quạt ngoài (External Fan)", "Kiểm tra quạt làm mát bên ngoài"),
+                        }
+                        for b_idx, (u_code, w_name, w_inst) in warn_bits.items():
+                            if warn_val & (1 << b_idx):
+                                errors_payload.append({
+                                    "fault_code": u_code,
+                                    "fault_description": w_name,
+                                    "repair_instruction": self.fault_service.format_repair_instruction(inv.brand, 0xF010 + b_idx, w_inst),
+                                    "severity": "WARNING",
+                                    "created_at": batch.timestamp
+                                })
+
+                    op_val = raw_data.get("operating_status", 0)
+                    if op_val:
+                        if (op_val & (1 << 13)) and not (warn_val & (1 << 1)):
+                            errors_payload.append({
+                                "fault_code": 6,
+                                "fault_description": "Cảnh báo quạt trong (Internal Fan)",
+                                "repair_instruction": self.fault_service.format_repair_instruction(inv.brand, 61457, "Kiểm tra quạt làm mát bên trong"),
+                                "severity": "WARNING",
+                                "created_at": batch.timestamp
+                            })
+                        if (op_val & (1 << 14)) and not (warn_val & (1 << 5)):
+                            errors_payload.append({
+                                "fault_code": 6,
+                                "fault_description": "Cảnh báo quạt ngoài (External Fan)",
+                                "repair_instruction": self.fault_service.format_repair_instruction(inv.brand, 61461, "Kiểm tra quạt làm mát bên ngoài"),
+                                "severity": "WARNING",
+                                "created_at": batch.timestamp
+                            })
                 elif inv.brand.upper() == "GOODWE":
                     errors_payload = []
                     state_snapshot = self.fault_service.get_state_snapshot(inv.brand, status_code)

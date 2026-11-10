@@ -101,9 +101,10 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
                 for i in range(1, 11)
             ],
             "errors": [
-                {"name": "state_id", "address": 33121, "length": 1, "type": "uint16", "scale": None},
+                {"name": "state_id", "address": 33095, "length": 1, "type": "uint16", "scale": None},
                 {"name": "fault_code", "address": 33095, "length": 1, "type": "uint16", "scale": None},
                 {"name": "fault_sub_code", "address": 33070, "length": 1, "type": "uint16", "scale": None},
+                {"name": "operating_status", "address": 33121, "length": 1, "type": "uint16", "scale": None},
                 {"name": "inverter_warning", "address": 33339, "length": 1, "type": "uint16", "scale": None},
                 {"name": "drm_status", "address": 33098, "length": 1, "type": "uint16", "scale": None},
             ],
@@ -346,15 +347,25 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
     def read_errors(self) -> Dict[str, Any]:
         """Đọc trạng thái vận hành và mã lỗi."""
         data: Dict[str, Any] = {}
+        # Đọc 33095 ~ 33098 (Inverter Current Status, ..., DRM Status)
         regs = self._read_input_block(33095, 4)
         if regs and len(regs) >= 4:
-            data["fault_code"] = regs[0]      # 33095
+            st_raw = regs[0]                  # 33095 (Inverter Current Status)
+            data["state_id"] = st_raw
+            data["fault_code"] = st_raw if st_raw >= 0x1000 else 0
             data["drm_status"] = regs[3]      # 33098
 
+        # Đọc sub-code lỗi 33070
+        regs_sub = self._read_input_block(33070, 1)
+        if regs_sub:
+            data["fault_sub_code"] = regs_sub[0]
+
+        # Đọc bitmask trạng thái làm việc 33121
         regs_st = self._read_input_block(33121, 1)
         if regs_st:
-            data["state_id"] = regs_st[0]     # 33121
+            data["operating_status"] = regs_st[0]
 
+        # Đọc bitmask cảnh báo 33339
         regs_warn = self._read_input_block(33339, 1)
         if regs_warn:
             data["inverter_warning"] = regs_warn[0] # 33339
