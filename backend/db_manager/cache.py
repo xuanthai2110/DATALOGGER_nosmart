@@ -74,6 +74,12 @@ class CacheDB(BaseDB):
             if batt_cols and "id" not in batt_cols:
                 conn.execute("DROP TABLE IF EXISTS battery_cache;")
 
+            # Tự động nâng cấp bảng meter_cache nếu thiếu cột phụ tải
+            meter_cols = {row[1] for row in conn.execute("PRAGMA table_info(meter_cache)").fetchall()}
+            for col_name in ["p_load", "p_backup", "e_load_daily", "e_load_total"]:
+                if meter_cols and col_name not in meter_cols:
+                    conn.execute(f"ALTER TABLE meter_cache ADD COLUMN {col_name} REAL;")
+
 
             # 1. AC Cache (Hỗ trợ lưu nhiều bản ghi trong 5 phút)
             conn.execute("""
@@ -146,6 +152,8 @@ class CacheDB(BaseDB):
                 e_pt_import REAL, e_pt_export REAL,
                 e_qt_import REAL, e_qt_export REAL,
                 e_st_import REAL, e_st_export REAL,
+                p_load REAL, p_backup REAL,
+                e_load_daily REAL, e_load_total REAL,
                 updated_at TEXT
             );
             """)
@@ -578,8 +586,10 @@ class CacheDB(BaseDB):
                     e_pt_import, e_pt_export,
                     e_qt_import, e_qt_export,
                     e_st_import, e_st_export,
+                    p_load, p_backup,
+                    e_load_daily, e_load_total,
                     updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 meter_id, project_id,
                 data.get("p_total"), data.get("p_a"), data.get("p_b"), data.get("p_c"),
@@ -595,6 +605,10 @@ class CacheDB(BaseDB):
                 data.get("e_pt_import"), data.get("e_pt_export"),
                 data.get("e_qt_import"), data.get("e_qt_export"),
                 data.get("e_st_import"), data.get("e_st_export"),
+                data.get("p_load_w") if data.get("p_load_w") is not None else data.get("p_load"),
+                data.get("p_backup_w") if data.get("p_backup_w") is not None else data.get("p_backup"),
+                data.get("e_load_daily"),
+                data.get("e_load_total"),
                 now_str,
             ))
 

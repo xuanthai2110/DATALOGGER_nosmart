@@ -85,8 +85,8 @@ class BatterySoliss6battery(BatteryDriverBase):
                 soc = float(regs1[6])                    # 33139
                 soh = float(regs1[7])                    # 33140
 
-                # Quy chuẩn dòng điện: Dương là nạp (+), Âm là xả (-)
-                i_batt = round(i_raw if direction == 0 else -i_raw, 2)
+                # Quy chuẩn dấu Telemetry V2: Sạc là Âm (-), Xả là Dương (+)
+                i_batt = round(-i_raw if direction == 0 else i_raw, 2)
 
                 result["bms_batt_u"] = v_batt
                 result["inv_batt_u"] = v_batt
@@ -104,8 +104,9 @@ class BatterySoliss6battery(BatteryDriverBase):
             if r2 and not (hasattr(r2, "isError") and r2.isError()):
                 regs2 = r2.registers
                 p_raw = self._decode_s32(regs2[0], regs2[1]) # 33149~33150
-                # Gán dấu công suất theo chiều sạc/xả
-                p_batt = abs(p_raw) if result.get("bms_batt_i", 0) >= 0 else -abs(p_raw)
+                direction = result.get("batt_direction", 0) if "batt_direction" in result else (0 if result.get("bms_batt_i", 0) < 0 else 1)
+                # Gán dấu công suất theo Telemetry V2: Sạc là Âm (-), Xả là Dương (+)
+                p_batt = -abs(p_raw) if result.get("bms_batt_i", 0) < 0 else abs(p_raw)
                 result["bms_batt_p"] = float(p_batt)
                 result["inv_batt_p"] = float(p_batt)
 

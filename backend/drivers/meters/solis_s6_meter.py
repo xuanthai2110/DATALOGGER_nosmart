@@ -102,14 +102,25 @@ class MeterSoliss6meter(MeterDriverBase):
         except Exception as e:
             logger.debug(f"[Solis S6 Meter] Exception reading grid block: {e}")
 
-        # 2. Đọc bổ sung công suất phụ tải (Home Load Power)
+        # 2. Đọc bổ sung công suất phụ tải (Home Load & Backup Load)
         try:
-            r_load = self.transport.read_input_registers(address=33147, count=1, slave=self.slave_id)
+            r_load = self.transport.read_input_registers(address=33147, count=2, slave=self.slave_id)
             if r_load and not (hasattr(r_load, "isError") and r_load.isError()):
-                p_load_low = r_load.registers[0]
-                result["p_load_w"] = p_load_low
-        except Exception:
-            pass
+                result["p_load_w"] = float(r_load.registers[0])
+                bk_raw = r_load.registers[1]
+                result["p_backup_w"] = float(bk_raw - 65536 if bk_raw >= 32768 else bk_raw)
+        except Exception as e:
+            logger.debug(f"[Solis S6 Meter] Exception reading load power (33147..33148): {e}")
+
+        # 3. Đọc bổ sung điện năng phụ tải (Load Total & Daily Power Consumption)
+        try:
+            r_energy = self.transport.read_input_registers(address=33177, count=3, slave=self.slave_id)
+            if r_energy and not (hasattr(r_energy, "isError") and r_energy.isError()):
+                regs_e = r_energy.registers
+                result["e_load_total"] = float((regs_e[0] << 16) | regs_e[1]) # 33177~33178 (1 kWh)
+                result["e_load_daily"] = round(regs_e[2] * 0.1, 2)            # 33179 (0.1 kWh)
+        except Exception as e:
+            logger.debug(f"[Solis S6 Meter] Exception reading load energy (33177..33179): {e}")
 
         return result
 

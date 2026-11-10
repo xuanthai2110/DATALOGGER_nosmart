@@ -199,14 +199,29 @@ class GridLoadService:
                 e_import_total = e_pt_import
                 e_export_total = e_pt_export
 
-        # 5. Điện năng tích lũy tải & sản lượng ngày
-        e_load_total = max(0.0, round(e_inv_total + e_import_total - e_export_total, 2))
+        # 5. Điện năng tích lũy tải & sản lượng ngày (Ưu tiên số liệu đo trực tiếp từ Meter Solis nếu có)
+        raw_e_load_total = meter_data.get("e_load_total")
+        raw_e_load_daily = meter_data.get("e_load_daily")
+        raw_p_backup = meter_data.get("p_backup") or meter_data.get("p_backup_w")
+
+        calc_e_load_total = max(0.0, round(e_inv_total + e_import_total - e_export_total, 2))
+        final_e_load_total = round(_num(raw_e_load_total), 2) if (raw_e_load_total is not None and _num(raw_e_load_total) > 0) else calc_e_load_total
         
-        # Quản lý mốc ngày
-        base = self._get_or_update_daily_base(project_id, e_import_total, e_export_total, e_load_total)
+        # Quản lý mốc ngày cho lưới
+        base = self._get_or_update_daily_base(project_id, e_import_total, e_export_total, final_e_load_total)
         e_import_daily = max(0.0, round(e_import_total - base["e_import_base"], 2))
         e_export_daily = max(0.0, round(e_export_total - base["e_export_base"], 2))
-        e_load_daily = max(0.0, round(e_inv_daily_total + e_import_daily - e_export_daily, 2))
+        
+        calc_e_load_daily = max(0.0, round(e_inv_daily_total + e_import_daily - e_export_daily, 2))
+        final_e_load_daily = round(_num(raw_e_load_daily), 2) if (raw_e_load_daily is not None and _num(raw_e_load_daily) > 0) else calc_e_load_daily
+
+        # Backup Load (Nếu có đọc được từ Inverter/Meter)
+        p_bk_phase = None
+        s_bk = None
+        if raw_p_backup is not None:
+            val_bk = _num(raw_p_backup)
+            p_bk_phase = round(val_bk / 3.0, 2)
+            s_bk = abs(val_bk)
 
         # Tính S_total nếu không có S từ meter
         if s_meter is not None and s_meter > 0:
@@ -244,8 +259,8 @@ class GridLoadService:
         # Đóng gói dữ liệu Load (Các trường backup và smart load nếu không có cảm biến thì là None)
         load_dict = {
             "project_id": project_id,
-            "e_daily": round(e_load_daily, 2),
-            "e_total": round(e_load_total, 2),
+            "e_daily": round(final_e_load_daily, 2),
+            "e_total": round(final_e_load_total, 2),
             "p_load": round(p_load, 2),
             "e_backup_daily": None,
             "e_backup_total": None,
@@ -255,10 +270,10 @@ class GridLoadService:
             "i_backup_a": None,
             "i_backup_b": None,
             "i_backup_c": None,
-            "p_backup_a": None,
-            "p_backup_b": None,
-            "p_backup_c": None,
-            "s_backup_load": None,
+            "p_backup_a": p_bk_phase,
+            "p_backup_b": p_bk_phase,
+            "p_backup_c": p_bk_phase,
+            "s_backup_load": s_bk,
             "e_smart_daily": None,
             "e_smart_total": None,
             "u_smart_a": None,

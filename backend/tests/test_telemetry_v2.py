@@ -165,6 +165,10 @@ def generate_mock_meter_data() -> Dict[str, Any]:
         "e_export_daily": 45.0,
         "e_import_total": 12500.0,
         "e_export_total": 3400.0,
+        "p_load_w": 12500.0,
+        "p_backup_w": 0.0,
+        "e_load_daily": 85.5,
+        "e_load_total": 24500.0,
         "updated_at": now_iso
     }
 
