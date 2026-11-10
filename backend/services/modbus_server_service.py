@@ -12,11 +12,18 @@ import logging
 import threading
 from typing import Dict, Optional, Any, List
 
-from pymodbus.datastore import (
-    ModbusSequentialDataBlock,
-    ModbusSlaveContext,
-    ModbusServerContext,
-)
+try:
+    from pymodbus.datastore import (
+        ModbusSequentialDataBlock,
+        ModbusSlaveContext,
+        ModbusServerContext,
+    )
+except ImportError:
+    from pymodbus.datastore import (
+        ModbusSequentialDataBlock,
+        ModbusServerContext,
+    )
+    ModbusSlaveContext = ModbusServerContext
 from pymodbus.server import StartAsyncTcpServer
 
 logger = logging.getLogger(__name__)

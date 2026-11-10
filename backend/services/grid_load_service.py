@@ -63,7 +63,8 @@ class GridLoadService:
         project_id: int,
         meter_data: dict,
         meter_meta: Optional[Any],
-        inverter_ac_rows: List[dict]
+        inverter_ac_rows: List[dict],
+        master_inverter_id: Optional[int] = None
     ) -> Tuple[dict, dict]:
         """Thực hiện tính toán chuẩn hóa cho khối grid và load.
 
@@ -72,6 +73,16 @@ class GridLoadService:
         """
         now_str = datetime.now().isoformat()
         
+        # Nếu chưa truyền master_inverter_id, thử tìm từ metadata_db nếu có
+        if master_inverter_id is None and self.metadata_db:
+            try:
+                inv_metas = self.metadata_db.get_inverters_by_project(project_id)
+                master_inv = next((inv for inv in inv_metas if getattr(inv, "is_master", False)), None)
+                if master_inv:
+                    master_inverter_id = master_inv.id
+            except Exception as e:
+                logger.warning(f"[GridLoadService] Error resolving master inverter for project {project_id}: {e}")
+
         # 1. Tổng hợp công suất AC các Inverter thuộc dự án
         p_inv_total = 0.0
         p_a_inv = 0.0
@@ -80,13 +91,22 @@ class GridLoadService:
         q_inv_total = 0.0
         e_inv_daily_total = 0.0
         e_inv_total = 0.0
+
+        has_master = False
+        if master_inverter_id is not None:
+            master_ac = next((ac for ac in inverter_ac_rows if ac.get("inverter_id") == master_inverter_id), None)
+            if master_ac:
+                has_master = True
+                e_inv_daily_total = _num(master_ac.get("E_daily"))
+                e_inv_total = _num(master_ac.get("E_total"))
         
         for ac in inverter_ac_rows:
             p_ac = _num(ac.get("P_ac"))
             p_inv_total += p_ac
             q_inv_total += _num(ac.get("Q_ac"))
-            e_inv_daily_total += _num(ac.get("E_daily"))
-            e_inv_total += _num(ac.get("E_total"))
+            if not has_master:
+                e_inv_daily_total += _num(ac.get("E_daily"))
+                e_inv_total += _num(ac.get("E_total"))
             # Pha inverter (nếu có đo từng pha, P_a = V_a * I_a * PF hoặc chia đều)
             v_a, i_a = _num(ac.get("V_a")), _num(ac.get("I_a"))
             v_b, i_b = _num(ac.get("V_b")), _num(ac.get("I_b"))
@@ -312,13 +332,16 @@ class GridLoadService:
         # 3. Lấy dữ liệu AC Inverter của project
         inv_metas = self.metadata_db.get_inverters_by_project(project_id)
         ac_rows = []
+        master_inv_id = None
         for inv in inv_metas:
+            if getattr(inv, "is_master", False):
+                master_inv_id = inv.id
             ac = self.cache_db.get_ac_cache(inv.id, max_age_seconds=300.0)
             if ac:
                 ac_rows.append(ac)
 
         # 4. Tính toán
-        grid_dict, load_dict = self.calculate(project_id, meter_cache, meter_meta, ac_rows)
+        grid_dict, load_dict = self.calculate(project_id, meter_cache, meter_meta, ac_rows, master_inverter_id=master_inv_id)
 
         # 5. Cập nhật vào CacheDB
         self.cache_db.upsert_grid_cache(project_id, grid_dict)

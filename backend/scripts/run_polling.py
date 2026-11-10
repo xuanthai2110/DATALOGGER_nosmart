@@ -64,7 +64,8 @@ def main():
             cache_db, realtime_db,
             logic_worker.energy_service,
             settings.SNAPSHOT_INTERVAL,
-            string_monitor=poll_worker.service.string_monitor
+            string_monitor=poll_worker.service.string_monitor,
+            metadata_db=meta_db
         )
         
         # 4. Control Service
