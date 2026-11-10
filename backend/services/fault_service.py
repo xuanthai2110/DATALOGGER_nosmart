@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, Set, Tuple
+from typing import Dict, Set, Tuple, Any
 from backend.db_manager import RealtimeDB, MetadataDB
 from backend.services.fault_mappings import FAULT_MAPS, STATE_MAPS, UNIFIED_FAULTS, UNIFIED_STATES, is_sungrow_pv_abnormal_fault
 
@@ -27,11 +27,14 @@ class FaultService:
         self.active_faults_map[inv_id] = set() # Điền vào từ db nếu cần history kỹ hơn
 
     @staticmethod
-    def format_repair_instruction(brand: str, raw_fault: int, instruction: str) -> str:
+    def format_repair_instruction(brand: str, raw_fault: Any, instruction: str) -> str:
         brand = brand.upper()
-        if not instruction:
+        inst = str(instruction or "").strip()
+        if inst.startswith(f"mã lỗi {brand}:") or inst.startswith("mã lỗi"):
+            return inst
+        if not inst:
             return f"mã lỗi {brand}: +{raw_fault}+"
-        return f"mã lỗi {brand}: +{raw_fault}+{instruction}"
+        return f"mã lỗi {brand}: +{raw_fault}+{inst}"
 
     def get_inverter_status_payload(self, brand: str, raw_state: int, raw_fault: int, polling_time: str) -> list:
         brand = brand.upper()
@@ -62,10 +65,11 @@ class FaultService:
                 "created_at": polling_time
             }]
 
+        raw_desc = state_info.get("description", "")
         return [{
             "fault_code": state_unified_code,
             "fault_description": state_name,
-            "repair_instruction": state_info.get("description", ""),
+            "repair_instruction": FaultService.format_repair_instruction(brand, raw_state, raw_desc),
             "severity": state_info.get("severity", "STABLE"),
             "created_at": polling_time
         }]
@@ -74,11 +78,13 @@ class FaultService:
         brand = brand.upper()
         state_info = STATE_MAPS.get(brand, {}).get(raw_state, {"id_unified": raw_state, "name": "UNKNOWN_STATE", "severity": "STABLE"})
         state_unified_code = state_info.get("id_unified", raw_state)
+        raw_desc = state_info.get("description", "")
         return {
             "code": state_unified_code,
             "name": UNIFIED_STATES.get(state_unified_code, state_info.get("name", "UNKNOWN_STATE")),
             "severity": state_info.get("severity", "STABLE"),
-            "description": state_info.get("description", "")
+            "description": FaultService.format_repair_instruction(brand, raw_state, raw_desc),
+            "raw_code": raw_state
         }
 
     def process(self, inv_id: int, proj_id: int, status_code: int, fault_code: int, polling_time: str, fault_json: str = None) -> Tuple[list, bool, str]:

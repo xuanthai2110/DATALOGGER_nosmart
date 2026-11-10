@@ -347,27 +347,13 @@ class PollingService:
 
                     errors_payload = []
                     state_snapshot = self.fault_service.get_state_snapshot(inv.brand, status_code)
-                    
-                    if status_code >= 0x1000:
-                        raw_desc = state_snapshot.get("description", "")
-                        repair_inst = self.fault_service.format_repair_instruction(
-                            inv.brand, status_code, f": {raw_desc}" if raw_desc else ""
-                        )
-                        errors_payload.append({
-                            "fault_code": state_snapshot["code"],
-                            "fault_description": state_snapshot["name"],
-                            "repair_instruction": repair_inst,
-                            "severity": state_snapshot["severity"],
-                            "created_at": batch.timestamp
-                        })
-                    else:
-                        errors_payload.append({
-                            "fault_code": state_snapshot["code"],
-                            "fault_description": state_snapshot["name"],
-                            "repair_instruction": state_snapshot.get("description", ""),
-                            "severity": state_snapshot["severity"],
-                            "created_at": batch.timestamp
-                        })
+                    errors_payload.append({
+                        "fault_code": state_snapshot["code"],
+                        "fault_description": state_snapshot["name"],
+                        "repair_instruction": state_snapshot.get("description", ""),
+                        "severity": state_snapshot["severity"],
+                        "created_at": batch.timestamp
+                    })
                     
                     # 1. Quét các thanh ghi lỗi cổ điển (3067-3071) nếu có
                     from backend.services.fault_mappings import FAULT_MAPS, UNIFIED_FAULTS
