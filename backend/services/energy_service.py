@@ -1,6 +1,6 @@
 import logging
 from datetime import date
-from typing import Dict
+from typing import Dict, Optional
 from backend.db_manager import RealtimeDB
 
 logger = logging.getLogger(__name__)
@@ -8,8 +8,8 @@ logger = logging.getLogger(__name__)
 class EnergyService:
     def __init__(self, realtime_db: RealtimeDB):
         self.realtime_db = realtime_db
-        # RAM state: {inverter_id: {"base_monthly": float, "last_snap_total": float, "current_delta": float, "E_monthly": float}}
-        self.energy_state: Dict[int, Dict[str, float]] = {}
+        # RAM state: {inverter_id: {"base_monthly": float, "last_snap_total": float, "current_delta": float, "E_monthly": float, "needs_init_anchor": bool, "init_daily_bonus": float}}
+        self.energy_state: Dict[int, Dict] = {}
         self.seed_date: Dict[int, date] = {}
 
     def seed_if_needed(self, inverter_id: int):
@@ -35,29 +35,53 @@ class EnergyService:
             "base_monthly": current_month_delta_sum,
             "last_snap_total": last_snap.E_total if last_snap else 0.0,
             "current_delta": 0.0,
-            "E_monthly": current_month_delta_sum
+            "E_monthly": current_month_delta_sum,
+            "needs_init_anchor": (last_snap is None),
+            "init_daily_bonus": 0.0,
         }
         self.seed_date[inverter_id] = today
-        logger.info(f"Energy seeded for inv {inverter_id}: Base={current_month_delta_sum}, LastSnap={last_snap.E_total if last_snap else 0}")
+        logger.info(
+            f"Energy seeded for inv {inverter_id}: Base={current_month_delta_sum}, "
+            f"LastSnap={last_snap.E_total if last_snap else 0}"
+        )
 
-    def calculate(self, inverter_id: int, current_e_total: float) -> dict:
+    def calculate(self, inverter_id: int, current_e_total: float, current_e_daily: Optional[float] = None) -> dict:
         """
         Tính toán E_monthly dựa trên hiệu số Delta từ mốc Snapshot cuối.
+        Nếu database chưa có lịch sử (lần chạy đầu tiên), khởi tạo E_monthly = E_daily.
         Chỉ thực hiện trên RAM.
         """
         self.seed_if_needed(inverter_id)
         state = self.energy_state[inverter_id]
 
         if current_e_total is None:
-            state["current_delta"] = 0.0
-            state["E_monthly"] = round(state["base_monthly"], 2)
+            state["current_delta"] = round(state.get("init_daily_bonus", 0.0), 2)
+            state["E_monthly"] = round(state["base_monthly"] + state["current_delta"], 2)
             return state
 
         try:
             current_e_total = float(current_e_total)
         except (TypeError, ValueError):
-            state["current_delta"] = 0.0
-            state["E_monthly"] = round(state["base_monthly"], 2)
+            state["current_delta"] = round(state.get("init_daily_bonus", 0.0), 2)
+            state["E_monthly"] = round(state["base_monthly"] + state["current_delta"], 2)
+            return state
+
+        if state.get("needs_init_anchor"):
+            init_daily = 0.0
+            if current_e_daily is not None:
+                try:
+                    init_daily = max(0.0, round(float(current_e_daily), 2))
+                except (TypeError, ValueError):
+                    init_daily = 0.0
+            state["last_snap_total"] = current_e_total
+            state["init_daily_bonus"] = init_daily
+            state["needs_init_anchor"] = False
+            state["current_delta"] = init_daily
+            state["E_monthly"] = round(state["base_monthly"] + init_daily, 2)
+            logger.info(
+                f"EnergyService: Initialized inv {inverter_id} from E_daily={init_daily} kWh "
+                f"(anchor E_total={current_e_total} kWh)"
+            )
             return state
 
         last_snap = state["last_snap_total"] or 0.0
@@ -67,16 +91,16 @@ class EnergyService:
                 f"from {last_snap} to {current_e_total} (mode change / reset)."
             )
             state["last_snap_total"] = current_e_total
-            delta = 0.0
+            step_delta = 0.0
         else:
-            delta = max(0.0, round(current_e_total - last_snap, 2))
+            step_delta = max(0.0, round(current_e_total - last_snap, 2))
             # Chống nhảy số ảo (> 100kWh trong 10s là bất thường)
-            if delta > 100.0:
-                logger.warning(f"Abnormal large delta on inv {inverter_id}: {delta}. Capping.")
-                delta = 0.0
+            if step_delta > 100.0:
+                logger.warning(f"Abnormal large delta on inv {inverter_id}: {step_delta}. Capping.")
+                step_delta = 0.0
 
-        state["current_delta"] = delta
-        state["E_monthly"] = round(state["base_monthly"] + delta, 2)
+        state["current_delta"] = round(state.get("init_daily_bonus", 0.0) + step_delta, 2)
+        state["E_monthly"] = round(state["base_monthly"] + state["current_delta"], 2)
         
         return state
 
@@ -89,6 +113,7 @@ class EnergyService:
         state["base_monthly"] = round(state["base_monthly"] + state["current_delta"], 2)
         if current_total is not None:
             state["last_snap_total"] = current_total
+        state["init_daily_bonus"] = 0.0
         state["current_delta"] = 0.0
         
         logger.debug(f"Energy committed for inv {inverter_id}: New Base={state['base_monthly']}")

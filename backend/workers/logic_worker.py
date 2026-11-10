@@ -70,7 +70,7 @@ class LogicWorker(threading.Thread):
             polling_time = ac["updated_at"]
             
             # 1. Tính toán sản lượng năng lượng (Energy Calculation)
-            e_state = self.energy_service.calculate(inv_id, ac["E_total"])
+            e_state = self.energy_service.calculate(inv_id, ac["E_total"], current_e_daily=ac.get("E_daily"))
             
             # 2. Cập nhật Max Tracking (Vmax, Pmax, Imax)
             mppts = self.cache_db.get_mppt_cache_by_inverter(inv_id)
