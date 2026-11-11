@@ -18,7 +18,9 @@ class Huaweisun200060ktl(BaseDriver):
         return {
 
             "info": [
+                {"name": "model_name", "address": 30000, "length": 15, "type": "string", "scale": None},
                 {"name": "serial_number", "address": 30015, "length": 10, "type": "string", "scale": None},
+                {"name": "type_code", "address": 30070, "length": 1, "type": "uint16", "scale": None},
                 {"name": "string_count", "address": 30071, "length": 1, "type": "uint16", "scale": None},
                 {"name": "mppt_count", "address": 30072, "length": 1, "type": "uint16", "scale": None},
                 {"name": "rate_dc_kwp", "address": 30073, "length": 2, "type": "uint32", "scale": 0.001},
@@ -146,7 +148,7 @@ class Huaweisun200060ktl(BaseDriver):
                 raw_bytes.append(high)
                 raw_bytes.append(low)
 
-            return raw_bytes.decode("utf-8", errors="ignore").rstrip("\x00").strip()
+            return raw_bytes.decode("utf-8", errors="ignore").split("\x00", 1)[0].strip()
 
         return None
 
@@ -185,6 +187,8 @@ class Huaweisun200060ktl(BaseDriver):
 
     def read_info(self) -> Dict[str, Any]:
         from datetime import datetime
+        from backend.services.detect_service import build_huawei_info_from_parsed
+
         try:
             regs = self.register_map()["info"]
 
@@ -200,36 +204,19 @@ class Huaweisun200060ktl(BaseDriver):
                 ordered.extend(raw[idx: idx + r["length"]])
 
             parsed = self.parse(ordered, regs)
-
-            rate_dc = parsed.get("rate_dc_kwp", 60.0)
-            rate_ac = parsed.get("rate_ac_kw", 60.0)
-
-            total_strings = int(parsed.get("string_count", 12))
-            mppts = int(parsed.get("mppt_count", 6))
-            spm = total_strings // mppts if mppts > 0 else 2
-
-            return {
-                "brand": "Huawei",
-                "model": "SUN2000-60KTL",
-                "serial_number": parsed.get("serial_number", ""),
-                "capacity_kw": rate_ac,
-                "mppt_count": mppts,
-                "firmware_version": "1.0",
-                "phase_count": 3,
-                "strings_per_mppt": spm,
-                "string_count": total_strings,
-                "rate_dc_kwp": rate_dc,
-                "rate_ac_kw": rate_ac,
-                "is_active": True,
-                "slave_id": self.slave_id,
-                "usage_start_at": datetime.now().isoformat(),
-                "usage_end_at": None,
-                "replaced_by_id": None
-            }
+            return build_huawei_info_from_parsed(
+                parsed,
+                slave_id=self.slave_id,
+                default_model="SUN2000-60KTL",
+                default_kw=60.0,
+                default_mppt=6,
+                default_strings=12,
+            )
         except Exception as e:
             return {
                 "brand": "Huawei",
                 "model": "SUN2000-60KTL",
+                "type_code": None,
                 "serial_number": "",
                 "capacity_kw": 60.0,
                 "mppt_count": 6,

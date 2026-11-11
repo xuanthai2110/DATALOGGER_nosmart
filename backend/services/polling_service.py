@@ -28,7 +28,11 @@ class PollingService:
         self.normalization = NormalizationService()
         self.fault_service = FaultService()
         self.string_monitor = StringMonitoringService(cache_db)
-        self.grid_load_service = GridLoadService(cache_db, project_svc.metadata_db if hasattr(project_svc, 'metadata_db') else None)
+        self.grid_load_service = GridLoadService(
+            cache_db,
+            project_svc.metadata_db if hasattr(project_svc, 'metadata_db') else None,
+            realtime_db=realtime_db,
+        )
         self.transports = {}
         self._transport_lock = threading.Lock()
         
@@ -203,7 +207,10 @@ class PollingService:
             driver_class = getattr(module, class_name)
             return driver_class(transport, slave_id=slave_id)
         except (ImportError, AttributeError) as e:
-            logger.error(f"Failed to load driver {class_name} from {module_name}: {e}")
+            logger.error(
+                f"[PollingService] Thiếu driver cho {brand} model '{model}' "
+                f"(không tìm thấy {class_name} trong {module_name}): {e}"
+            )
             return None
 
     def poll_project_batch(self, project_id: int, inverters: List[Any] = None) -> ProjectPollBatch:

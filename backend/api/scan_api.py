@@ -80,6 +80,8 @@ def normalize_type_code(tc):
         return res
     if isinstance(tc, str):
         tc = tc.strip()
+        if not tc:
+            return set()
         if "," in tc:
             res = set()
             for part in tc.split(","):
@@ -224,6 +226,7 @@ def get_meter_models():
         "Acrel": ["DTSD1352"],
         "Goodwe": ["DG_M330"],
         "Eastron": ["SDM630CT"],
+        "Huawei": ["SmartLogger_Meter"],
         "Solis": ["S6_METER", "S6_EH3P", "S6_EH3P10K", "S6_EH3P99_9K10_NV_YD_H"]
     }
 
@@ -297,7 +300,7 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
                 if isinstance(attr, type) and issubclass(attr, BaseDriver) and attr is not BaseDriver:
                     return attr
         except Exception as e:
-            logger.error(f"Cannot load dynamic driver {module_name}: {e}")
+            logger.error(f"[Scan] Thiếu driver cho {brand} model '{model}' (không tìm thấy module {module_name}): {e}")
             raise ValueError(f"Driver logic class not found for {brand} {model}")
 
     # Fallback to old behavior
@@ -415,7 +418,7 @@ def background_scan(comm: dict):
                             
                             if hw_tcs and ex_tcs and not (hw_tcs & ex_tcs):
                                 logger.warning(f"[Scan] Slave {slave_id} rejected: Hardware TypeCode {info.get('type_code')} != Expected {detect_info.get('type_code')}")
-                                continue  # Reject and move to next iteration
+                                break  # Reject immediately and move to next slave
                             
                             try:
                                 str_mppt = str(detect_info.get("string_mppt", "1"))
@@ -444,10 +447,21 @@ def background_scan(comm: dict):
                             
                             logger.info(f"[Scan] TypeCode valid: {info.get('type_code')} in {detect_info.get('type_code')}")
 
+                        detected_brand = info.get("brand")
+                        detected_model = info.get("model")
+                        if detected_brand and detected_model:
+                            drivers_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "drivers", "inverters")
+                            expected_driver_file = _get_driver_filename(detected_brand, detected_model)
+                            if not os.path.isfile(os.path.join(drivers_dir, expected_driver_file)):
+                                logger.warning(
+                                    f"[Scan] Thiếu driver cho {detected_brand} model '{detected_model}' "
+                                    f"tại Slave {slave_id} (chưa có file {expected_driver_file})"
+                                )
+
                         info["slave_id"] = slave_id
                         with scan_state.lock:
                             scan_state.results.append(info)
-                        logger.info(f"[Scan] Found inverter at slave {slave_id}: {info.get('serial_number')}")
+                        logger.info(f"[Scan] Found inverter at slave {slave_id}: {info.get('serial_number')} ({detected_model})")
                         success = True
                         break
                 except Exception as e:
@@ -499,6 +513,12 @@ def start_scan(background_tasks: BackgroundTasks, body: dict = Body(default=None
             if matched:
                 comm = matched
         comm.update(b_comm)
+
+    if not (comm.get("brand") and comm.get("model")) and not comm.get("driver"):
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": "Driver/Brand/Model trống. Vui lòng tải lại trang (Ctrl+F5) để cập nhật frontend."}
+        )
 
     background_tasks.add_task(background_scan, comm)
     return {"ok": True, "message": "Scan started in background."}

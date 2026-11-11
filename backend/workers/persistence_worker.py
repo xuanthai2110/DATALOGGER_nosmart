@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 
 from backend.db_manager import CacheDB, RealtimeDB
-from backend.services.energy_service import EnergyService
+from backend.services.energy_service import EnergyService, get_inverter_fallback_energy, _parse_local_dt
 from backend.services.telemetry_service import TelemetryService
 from backend.models.realtime import (
     InverterACRealtimeCreate,
@@ -84,13 +84,14 @@ class PersistenceWorker(threading.Thread):
         logger.info("Persistence Worker: Saving snapshot to disk...")
         now = datetime.now()
         
-        # Reset mốc năng lượng hàng ngày lúc 00:00 (nếu cần)
+        # Reset mốc năng lượng hàng ngày khi sang ngày mới (không giới hạn cứng < 10 phút)
         today_date = now.date()
         if self._last_purge_date != today_date:
-            if now.hour == 0 and now.minute < 10:
+            if self._last_purge_date is not None or (now.hour == 0 and now.minute < 10):
                 logger.info("Persistence Worker: Midnight reset triggered.")
-                self.energy_service.reset_daily()
-                self._last_purge_date = today_date
+                if self.energy_service is not None and hasattr(self.energy_service, "reset_daily"):
+                    self.energy_service.reset_daily()
+            self._last_purge_date = today_date
 
         try:
             # 1. Fetch dữ liệu từ CacheDB (RAM) với try...except cô lập từng bảng
@@ -149,6 +150,8 @@ class PersistenceWorker(threading.Thread):
                 logger.info(f"Persistence Worker: Skipping snapshot for all-sleep projects: {sorted(sleep_projects)}")
 
             project_aggs = {} # project_id -> {metrics}
+            online_invs_by_proj = {} # project_id -> set(inverter_id)
+            pending_energy_commits = [] # [(inverter_id, e_total, delta_e)]
 
             # 2. Process Inverter AC & Start Project Aggregation
             ac_records = []
@@ -159,11 +162,18 @@ class PersistenceWorker(threading.Thread):
                     continue
                 polling_time = ac["updated_at"]
 
-                delta_e = _num_or_none(ac.get("delta_E_monthly"))
-                e_month = _num_or_none(ac.get("E_monthly"))
                 e_total = _num_or_none(ac.get("E_total"))
                 e_daily = _num_or_none(ac.get("E_daily"))
                 temp_c = _num_or_none(ac.get("Temp_C"))
+
+                if self.energy_service is not None:
+                    snap_energy = self.energy_service.prepare_snapshot(inv_id, e_total, e_daily)
+                    delta_e = snap_energy["delta_E_monthly"]
+                    e_month = snap_energy["E_monthly"]
+                    pending_energy_commits.append((inv_id, e_total, delta_e))
+                else:
+                    delta_e = _num_or_none(ac.get("delta_E_monthly"))
+                    e_month = _num_or_none(ac.get("E_monthly"))
 
                 raw_p_ac = ac.get("P_ac")
                 p_ac_kw = round(float(raw_p_ac) / 1000.0, 3) if raw_p_ac is not None else None
@@ -193,6 +203,8 @@ class PersistenceWorker(threading.Thread):
                         "count": 0, "time": polling_time
                     }
                 agg = project_aggs[proj_id]
+                if polling_time and (not agg["time"] or polling_time > agg["time"]):
+                    agg["time"] = polling_time
                 if temp_c is not None:
                     agg["Temp_C"] += temp_c
                     agg["temp_count"] += 1
@@ -208,10 +220,7 @@ class PersistenceWorker(threading.Thread):
                     agg["E_total"] += e_total
 
                 agg["count"] += 1
-
-                # Commit energy mốc tham chiếu cho EnergyService
-                if ac.get("E_total") is not None:
-                    self.energy_service.commit_snapshot(inv_id, ac.get("E_total"))
+                online_invs_by_proj.setdefault(proj_id, set()).add(inv_id)
 
             # 3. Process MPPT & Aggregate P_dc
             mppt_records = []
@@ -262,6 +271,9 @@ class PersistenceWorker(threading.Thread):
                 try:
                     self.realtime_db.post_inverter_ac_batch(ac_records)
                     logger.info(f"Persistence Worker: Saved {len(ac_records)} inverter AC records.")
+                    for inv_id, e_tot, d_e in pending_energy_commits:
+                        if e_tot is not None and self.energy_service is not None:
+                            self.energy_service.commit_snapshot(inv_id, e_tot, committed_delta=d_e)
                 except Exception as e:
                     logger.error(f"Persistence Worker: Error saving inverter AC: {e}")
 
@@ -278,6 +290,31 @@ class PersistenceWorker(threading.Thread):
                     logger.info(f"Persistence Worker: Saved {len(string_records)} String records.")
                 except Exception as e:
                     logger.error(f"Persistence Worker: Error saving String: {e}")
+
+            # Cộng bù sản lượng tích lũy của các inverter active đang offline/ngủ để Project không bị sụt số
+            if self.metadata_db is not None:
+                for pid, agg in project_aggs.items():
+                    online_ids = online_invs_by_proj.get(pid, set())
+                    try:
+                        proj_invs = self.metadata_db.get_inverters_by_project(pid)
+                    except Exception as e:
+                        logger.warning(f"Persistence Worker: Error fetching inverters for project {pid}: {e}")
+                        proj_invs = []
+
+                    ref_dt = _parse_local_dt(agg["time"]) or now
+                    for inv in proj_invs:
+                        if not getattr(inv, "is_active", True) or inv.id in online_ids:
+                            continue
+                        fb = get_inverter_fallback_energy(
+                            inv.id,
+                            cache_db=self.cache_db,
+                            realtime_db=self.realtime_db,
+                            reference_dt=ref_dt,
+                            energy_service=self.energy_service,
+                        )
+                        agg["E_daily"] += fb["E_daily"]
+                        agg["E_monthly"] += fb["E_monthly"]
+                        agg["E_total"] += fb["E_total"]
 
             for pid, agg in project_aggs.items():
                 if agg["count"] > 0:

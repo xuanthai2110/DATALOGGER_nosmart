@@ -5,6 +5,7 @@ import math
 
 from backend.db_manager import CacheDB
 from backend.models.meter import MeterResponse
+from backend.services.energy_service import get_inverter_fallback_energy
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +35,10 @@ class GridLoadService:
     Hỗ trợ giá trị None (NULL) khi thiết bị không đo hoặc không hỗ trợ cảm biến.
     """
 
-    def __init__(self, cache_db: CacheDB, metadata_db=None):
+    def __init__(self, cache_db: CacheDB, metadata_db=None, realtime_db=None):
         self.cache_db = cache_db
         self.metadata_db = metadata_db
+        self.realtime_db = realtime_db
         
         # State lưu mốc thế năng đầu ngày để tính sản lượng ngày:
         # {project_id: {"date": date, "e_import_base": float, "e_export_base": float, "e_load_base": float}}
@@ -64,7 +66,8 @@ class GridLoadService:
         meter_data: dict,
         meter_meta: Optional[Any],
         inverter_ac_rows: List[dict],
-        master_inverter_id: Optional[int] = None
+        master_inverter_id: Optional[int] = None,
+        offline_energy: Optional[Dict[str, float]] = None,
     ) -> Tuple[dict, dict]:
         """Thực hiện tính toán chuẩn hóa cho khối grid và load.
 
@@ -102,6 +105,10 @@ class GridLoadService:
                 p_b_inv += p_ac / 3.0
                 p_c_inv += p_ac / 3.0
 
+        if offline_energy:
+            e_inv_daily_total += _num(offline_energy.get("E_daily"))
+            e_inv_total += _num(offline_energy.get("E_total"))
+
         # 2. Đọc các thông số thô từ Meter Cache
         raw_p_meter = meter_data.get("P_total") if meter_data.get("P_total") is not None else meter_data.get("p_total")
         p_meter = _num(raw_p_meter)
@@ -125,6 +132,20 @@ class GridLoadService:
 
         raw_f = meter_data.get("F") if meter_data.get("F") is not None else meter_data.get("f")
         f_meter = _num_or_none(raw_f, 2)
+        if f_meter is None:
+            # Fallback lấy tần số lưới từ Inverter nếu Meter (VD: Huawei SmartLogger) không đo F
+            for ac in inverter_ac_rows:
+                raw_inv_f = (
+                    ac.get("H")
+                    if ac.get("H") is not None
+                    else ac.get("grid_hz")
+                    if ac.get("grid_hz") is not None
+                    else ac.get("f")
+                )
+                inv_f = _num_or_none(raw_inv_f, 2)
+                if inv_f is not None and inv_f > 0:
+                    f_meter = inv_f
+                    break
         
         raw_v_a = meter_data.get("V_a") if meter_data.get("V_a") is not None else meter_data.get("v_a")
         raw_v_b = meter_data.get("V_b") if meter_data.get("V_b") is not None else meter_data.get("v_b")
@@ -313,16 +334,34 @@ class GridLoadService:
         # 3. Lấy dữ liệu AC Inverter của project
         inv_metas = self.metadata_db.get_inverters_by_project(project_id)
         ac_rows = []
+        offline_energy = {"E_daily": 0.0, "E_total": 0.0}
         master_inv_id = None
         for inv in inv_metas:
+            if not getattr(inv, "is_active", True):
+                continue
             if getattr(inv, "is_master", False):
                 master_inv_id = inv.id
             ac = self.cache_db.get_ac_cache(inv.id, max_age_seconds=300.0)
             if ac:
                 ac_rows.append(ac)
+            else:
+                fb = get_inverter_fallback_energy(
+                    inv.id,
+                    cache_db=self.cache_db,
+                    realtime_db=self.realtime_db,
+                )
+                offline_energy["E_daily"] += fb["E_daily"]
+                offline_energy["E_total"] += fb["E_total"]
 
         # 4. Tính toán
-        grid_dict, load_dict = self.calculate(project_id, meter_cache, meter_meta, ac_rows, master_inverter_id=master_inv_id)
+        grid_dict, load_dict = self.calculate(
+            project_id,
+            meter_cache,
+            meter_meta,
+            ac_rows,
+            master_inverter_id=master_inv_id,
+            offline_energy=offline_energy,
+        )
 
         # 5. Cập nhật vào CacheDB
         self.cache_db.upsert_grid_cache(project_id, grid_dict)

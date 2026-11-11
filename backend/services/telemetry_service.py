@@ -3,6 +3,7 @@ import json
 from datetime import datetime
 from typing import Any, List, Optional, Dict
 from backend.db_manager import CacheDB
+from backend.services.energy_service import get_inverter_fallback_energy
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,17 @@ class TelemetryService:
             
             # AC Data (from Cache)
             ac = cache_db.get_ac_cache(inv_id)
-            if not ac: continue
+            if not ac:
+                fb = get_inverter_fallback_energy(
+                    inv_id,
+                    cache_db=cache_db,
+                    realtime_db=self.realtime_db,
+                    reference_dt=now,
+                )
+                total_e_daily += fb["E_daily"]
+                total_e_monthly += fb["E_monthly"]
+                total_e_total += fb["E_total"]
+                continue
             
             # Totals
             total_p_ac += self._num(ac.get("P_ac"))

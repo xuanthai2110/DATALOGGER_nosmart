@@ -29,7 +29,11 @@ function getLocalModelSpecs(brand, model, cap) {
             specs = { mppt_count: 3, strings_per_mppt: 2, string_count: 6, rate_ac_kw: 33.0, rate_dc_kwp: 42.9, phase_count: 3, firmware_version: "V1.0" };
         }
     } else if (b.includes("huawei")) {
-        if (m.includes("110")) {
+        if (m.includes("150K-MG0") || m.includes("150K_MG0")) {
+            specs = { mppt_count: 7, strings_per_mppt: 3, string_count: 21, rate_ac_kw: 150.0, rate_dc_kwp: 225.0, phase_count: 3, firmware_version: "V1.0" };
+        } else if (m.includes("115")) {
+            specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 115.0, rate_dc_kwp: 172.5, phase_count: 3, firmware_version: "V1.0" };
+        } else if (m.includes("110")) {
             specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 110.0, rate_dc_kwp: 132.0, phase_count: 3, firmware_version: "V1.0" };
         } else if (m.includes("60")) {
             specs = { mppt_count: 6, strings_per_mppt: 2, string_count: 12, rate_ac_kw: 60.0, rate_dc_kwp: 72.0, phase_count: 3, firmware_version: "V1.0" };
@@ -70,7 +74,7 @@ let meterScanSelections = {};
 
 let availableModels = { "Sungrow": [], "Huawei": [] };
 
-let availableMeterModels = { "Chint": ["DTSU666"], "Acrel": ["DTSD1352"], "Goodwe": ["DG_M330"] };
+let availableMeterModels = { "Chint": ["DTSU666"], "Acrel": ["DTSD1352"], "Goodwe": ["DG_M330"], "Huawei": ["SmartLogger_Meter"] };
 
 
 
@@ -1368,9 +1372,21 @@ async function startInverterScan() {
 
     let brand = "", model = "", driverName = "";
 
-    if (selectedDriverTemplate === "huawei_sun2000_110ktl") {
+    if (selectedDriverTemplate === "huawei_auto") {
+
+        brand = "Huawei"; model = ""; driverName = "Huawei";
+
+    } else if (selectedDriverTemplate === "huawei_sun2000_110ktl") {
 
         brand = "Huawei"; model = "SUN2000-110KTL"; driverName = "Huawei";
+
+    } else if (selectedDriverTemplate === "huawei_sun2000_115ktl_m2") {
+
+        brand = "Huawei"; model = "SUN2000-115KTL-M2"; driverName = "Huawei";
+
+    } else if (selectedDriverTemplate === "huawei_sun2000_150k_mg0") {
+
+        brand = "Huawei"; model = "SUN2000-150K-MG0"; driverName = "Huawei";
 
     } else if (selectedDriverTemplate === "huawei_sun2000_60ktl") {
 
@@ -1415,6 +1431,12 @@ async function startInverterScan() {
     } else if (selectedDriverTemplate === "goodwe_gw150k_gt_g10") {
 
         brand = "GoodWe"; model = "GW150K-GT-G10"; driverName = "GoodWe";
+
+    }
+
+    if (!brand || !driverName) {
+
+        return alert(`Không nhận diện được cấu hình driver '${selectedDriverTemplate}'. Vui lòng tải lại trang (Ctrl+F5)!`);
 
     }
 
@@ -2012,6 +2034,10 @@ function handleMeterDriverChange() {
 
         brand = "Huawei"; model = "DTSU666-H";
 
+    } else if (selectedDriver === "huawei_smartlogger_meter") {
+
+        brand = "Huawei"; model = "SmartLogger_Meter";
+
     } else if (selectedDriver === "schneider_pm5350") {
 
         brand = "Schneider"; model = "PM5350";
@@ -2219,6 +2245,10 @@ function editMeter(m) {
     } else if (brandLower.includes("eastron") && modelLower.includes("sdm630")) {
 
         driverVal = "eastron_sdm630mct";
+
+    } else if (brandLower.includes("huawei") && modelLower.includes("smartlogger")) {
+
+        driverVal = "huawei_smartlogger_meter";
 
     } else if (brandLower.includes("huawei") && modelLower.includes("dtsu666")) {
 

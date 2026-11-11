@@ -8,6 +8,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 
 from backend.db_manager import CacheDB, RealtimeDB, MetadataDB
+from backend.services.energy_service import get_inverter_fallback_energy
 from backend.services.modbus_server_service import ModbusServerService
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,12 @@ class EVNTelemetryService:
             result["ic"] = float(m.get("I_c") or 0.0)
             result["f"] = float(m.get("F") or 0.0)
             result["pf"] = float(m.get("PF") or 0.0)
+            if result["f"] <= 0.0:
+                for inv_id in inverter_ids:
+                    ac = self.cache_db.get_ac_cache(inv_id)
+                    if ac and (ac.get("H") or 0.0) > 0:
+                        result["f"] = float(ac["H"])
+                        break
             return result
 
         # --- Fallback: Đọc từ Inverter ---
@@ -106,6 +113,13 @@ class EVNTelemetryService:
             if ac:
                 p_inv_out += float(ac.get("P_ac") or 0.0)
                 e_daily_total += float(ac.get("E_daily") or 0.0)
+            else:
+                fb = get_inverter_fallback_energy(
+                    inv_id,
+                    cache_db=self.cache_db,
+                    realtime_db=self.realtime_db,
+                )
+                e_daily_total += fb["E_daily"]
 
         e_yday = self.realtime_db.get_yesterday_energy_by_project(project_id)
         e_yday_per_inv = self.realtime_db.get_yesterday_energy_per_inverter(project_id)

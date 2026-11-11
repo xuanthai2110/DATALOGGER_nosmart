@@ -4,6 +4,11 @@ from typing import Dict, Any
 from backend.drivers.inverters.base import BaseDriver
 
 class Huaweisun2000110ktl(BaseDriver):
+    default_model = "SUN2000-110KTL"
+    default_kw = 110.0
+    default_mppt = 10
+    default_strings = 20
+    default_strings_per_mppt = 2
 
     def __init__(self, transport, slave_id=1):
         self.transport = transport
@@ -18,7 +23,9 @@ class Huaweisun2000110ktl(BaseDriver):
         return {
 
             "info": [
+                {"name": "model_name", "address": 30000, "length": 15, "type": "string", "scale": None},
                 {"name": "serial_number", "address": 30015, "length": 10, "type": "string", "scale": None},
+                {"name": "type_code", "address": 30070, "length": 1, "type": "uint16", "scale": None},
                 {"name": "string_count", "address": 30071, "length": 1, "type": "uint16", "scale": None},
                 {"name": "mppt_count", "address": 30072, "length": 1, "type": "uint16", "scale": None},
                 {"name": "rate_dc_kwp", "address": 30073, "length": 2, "type": "uint32", "scale": 0.001},
@@ -63,7 +70,7 @@ class Huaweisun2000110ktl(BaseDriver):
                     "type": "sint16",
                     "scale": 0.01
                 }
-                for i in range(1, 21)
+                for i in range(1, self.default_strings + 1)
             ],
 
             "stat": [
@@ -150,7 +157,7 @@ class Huaweisun2000110ktl(BaseDriver):
                 raw_bytes.append(high)
                 raw_bytes.append(low)
 
-            return raw_bytes.decode("utf-8", errors="ignore").rstrip("\x00").strip()
+            return raw_bytes.decode("utf-8", errors="ignore").split("\x00", 1)[0].strip()
 
         return None
 
@@ -189,6 +196,8 @@ class Huaweisun2000110ktl(BaseDriver):
 
     def read_info(self) -> Dict[str, Any]:
         from datetime import datetime
+        from backend.services.detect_service import build_huawei_info_from_parsed
+
         try:
             regs = self.register_map()["info"]
 
@@ -204,48 +213,28 @@ class Huaweisun2000110ktl(BaseDriver):
                 ordered.extend(raw[idx: idx + r["length"]])
 
             parsed = self.parse(ordered, regs)
-
-            rate_dc = parsed.get("rate_dc_kwp", 110.0)
-            rate_ac = parsed.get("rate_ac_kw", 110.0)
-            
-            # Nếu giá trị đọc được là W (ví dụ 110000), scale 0.001 sẽ biến nó thành 110.0 kW.
-            # Nếu scale đã được áp dụng trong self.parse, rate_dc/ac sẽ là float.
-
-            total_strings = int(parsed.get("string_count", 20))
-            mppts = int(parsed.get("mppt_count", 10))
-            spm = total_strings // mppts if mppts > 0 else 2
-
-            return {
-                "brand": "Huawei",
-                "model": "SUN2000-110KTL",
-                "serial_number": parsed.get("serial_number", ""),
-                "capacity_kw": rate_ac,
-                "mppt_count": mppts,
-                "firmware_version": "1.0",
-                "phase_count": 3,
-                "strings_per_mppt": spm,
-                "string_count": total_strings,
-                "rate_dc_kwp": rate_dc,
-                "rate_ac_kw": rate_ac,
-                "is_active": True,
-                "slave_id": self.slave_id,
-                "usage_start_at": datetime.now().isoformat(),
-                "usage_end_at": None,
-                "replaced_by_id": None
-            }
+            return build_huawei_info_from_parsed(
+                parsed,
+                slave_id=self.slave_id,
+                default_model=self.default_model,
+                default_kw=self.default_kw,
+                default_mppt=self.default_mppt,
+                default_strings=self.default_strings,
+            )
         except Exception as e:
             return {
                 "brand": "Huawei",
-                "model": "SUN2000-110KTL",
+                "model": self.default_model,
+                "type_code": None,
                 "serial_number": "",
-                "capacity_kw": 110.0,
-                "mppt_count": 10,
+                "capacity_kw": self.default_kw,
+                "mppt_count": self.default_mppt,
                 "firmware_version": "1.0",
                 "phase_count": 3,
-                "strings_per_mppt": 2,
-                "string_count": 20,
-                "rate_dc_kwp": 110.0,
-                "rate_ac_kw": 110.0,
+                "strings_per_mppt": self.default_strings_per_mppt,
+                "string_count": self.default_strings,
+                "rate_dc_kwp": self.default_kw,
+                "rate_ac_kw": self.default_kw,
                 "is_active": False,
                 "slave_id": self.slave_id,
                 "usage_start_at": datetime.now().isoformat(),
@@ -418,11 +407,11 @@ class Huaweisun2000110ktl(BaseDriver):
             pass
 
         # calculate MPPT current
-        for i in range(1, 11):
-            s1 = strings.get(f"string_{2*i-1}_current")
-            s2 = strings.get(f"string_{2*i}_current")
-            if s1 is not None and s2 is not None:
-                data[f"mppt_{i}_current"] = s1 + s2
+        spm = max(1, self.default_strings_per_mppt)
+        for i in range(1, self.default_mppt + 1):
+            vals = [strings.get(f"string_{(i - 1) * spm + j}_current") for j in range(1, spm + 1)]
+            if all(v is not None for v in vals):
+                data[f"mppt_{i}_current"] = sum(vals)
 
         # Đọc trạng thái và lỗi
         try:
