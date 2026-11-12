@@ -658,12 +658,25 @@ class RealtimeDB(BaseDB):
                 ) for d in records
             ])
 
+    def _get_first_realtime_of_day(self, table_name: str, model_cls, project_id: int, date_str: str):
+        """Lấy bản ghi đầu tiên trong ngày (YYYY-MM-DD) của bảng realtime theo project_id."""
+        with self._connect() as conn:
+            row = conn.execute(f"""
+                SELECT * FROM {table_name}
+                WHERE project_id = ? AND substr(created_at, 1, 10) = ?
+                ORDER BY id ASC LIMIT 1
+            """, (project_id, date_str)).fetchone()
+            return to_dataclass(model_cls, row) if row else None
+
     def get_latest_grid_realtime(self, project_id: int) -> Optional[GridRealtimeResponse]:
         with self._connect() as conn:
             row = conn.execute("""
                 SELECT * FROM grid_realtime WHERE project_id = ? ORDER BY id DESC LIMIT 1
             """, (project_id,)).fetchone()
             return to_dataclass(GridRealtimeResponse, row) if row else None
+
+    def get_first_grid_realtime_of_day(self, project_id: int, date_str: str) -> Optional[GridRealtimeResponse]:
+        return self._get_first_realtime_of_day("grid_realtime", GridRealtimeResponse, project_id, date_str)
 
     # --- Load Realtime ---
     def post_load_realtime(self, data: LoadRealtimeCreate) -> int:
@@ -719,6 +732,9 @@ class RealtimeDB(BaseDB):
                 SELECT * FROM load_realtime WHERE project_id = ? ORDER BY id DESC LIMIT 1
             """, (project_id,)).fetchone()
             return to_dataclass(LoadRealtimeResponse, row) if row else None
+
+    def get_first_load_realtime_of_day(self, project_id: int, date_str: str) -> Optional[LoadRealtimeResponse]:
+        return self._get_first_realtime_of_day("load_realtime", LoadRealtimeResponse, project_id, date_str)
 
     # --- Battery Realtime ---
     def post_battery_realtime(self, data: BatteryRealtimeCreate) -> int:

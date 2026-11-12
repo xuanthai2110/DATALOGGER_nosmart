@@ -1,10 +1,12 @@
 import logging
+import threading
 from datetime import datetime, date
 from typing import Dict, Optional, Tuple, List, Any
 import math
 
 from backend.db_manager import CacheDB
 from backend.models.meter import MeterResponse
+from backend.models.realtime import GridRealtimeCreate, LoadRealtimeCreate
 from backend.services.energy_service import get_inverter_fallback_energy
 
 logger = logging.getLogger(__name__)
@@ -39,26 +41,207 @@ class GridLoadService:
         self.cache_db = cache_db
         self.metadata_db = metadata_db
         self.realtime_db = realtime_db
-        
-        # State lưu mốc thế năng đầu ngày để tính sản lượng ngày:
-        # {project_id: {"date": date, "e_import_base": float, "e_export_base": float, "e_load_base": float}}
+        self._base_lock = threading.RLock()
+
+        # State lưu mốc đầu ngày trong RAM (kèm cơ chế chốt/khôi phục với RealtimeDB):
+        # {project_id: {"date": date, "e_import_base": float, "e_export_base": float, "e_load_base": float, "needs_realtime_anchor": bool}}
         self._daily_bases: Dict[int, Dict[str, Any]] = {}
 
+    @staticmethod
+    def _today() -> date:
+        return date.today()
+
+    def _restore_base_from_realtime_db(
+        self,
+        project_id: int,
+        today: date,
+        e_import_total: float,
+        e_export_total: float,
+        e_load_total: float,
+    ) -> Optional[Dict[str, Any]]:
+        """Khôi phục mốc 00:00 từ bản ghi đầu ngày trong RealtimeDB khi service vừa khởi động lại."""
+        if not self.realtime_db or not hasattr(self.realtime_db, "get_first_grid_realtime_of_day"):
+            return None
+
+        today_str = today.isoformat()
+        try:
+            first_grid = self.realtime_db.get_first_grid_realtime_of_day(project_id, today_str)
+        except Exception as e:
+            logger.warning(f"[GridLoadService] Failed to query first grid record for project {project_id}: {e}")
+            return None
+
+        if not first_grid:
+            return None
+
+        raw_imp_total = getattr(first_grid, "e_import_total", None)
+        raw_exp_total = getattr(first_grid, "e_export_total", None)
+        if not isinstance(raw_imp_total, (int, float)) or isinstance(raw_imp_total, bool):
+            return None
+
+        first_imp_daily = getattr(first_grid, "e_import_daily", None)
+        first_imp_daily_val = float(first_imp_daily) if isinstance(first_imp_daily, (int, float)) and not isinstance(first_imp_daily, bool) else 0.0
+        imp_base = max(0.0, round(float(raw_imp_total) - first_imp_daily_val, 2))
+
+        if isinstance(raw_exp_total, (int, float)) and not isinstance(raw_exp_total, bool):
+            first_exp_daily = getattr(first_grid, "e_export_daily", None)
+            first_exp_daily_val = float(first_exp_daily) if isinstance(first_exp_daily, (int, float)) and not isinstance(first_exp_daily, bool) else 0.0
+            exp_base = max(0.0, round(float(raw_exp_total) - first_exp_daily_val, 2))
+        else:
+            exp_base = e_export_total
+
+        # Nếu công tơ bị reset/thay mới nhỏ hơn mốc đầu ngày thì neo lại theo giá trị dương hiện tại
+        if e_import_total > 0 and imp_base > e_import_total:
+            logger.warning(
+                f"[GridLoadService] Meter import total ({e_import_total}) < restored base ({imp_base}) "
+                f"for project {project_id}. Re-anchoring import_base."
+            )
+            imp_base = e_import_total
+        if e_export_total > 0 and exp_base > e_export_total:
+            logger.warning(
+                f"[GridLoadService] Meter export total ({e_export_total}) < restored base ({exp_base}) "
+                f"for project {project_id}. Re-anchoring export_base."
+            )
+            exp_base = e_export_total
+
+        load_base = e_load_total
+        if hasattr(self.realtime_db, "get_first_load_realtime_of_day"):
+            try:
+                first_load = self.realtime_db.get_first_load_realtime_of_day(project_id, today_str)
+                raw_load_total = getattr(first_load, "e_total", None) if first_load else None
+                if isinstance(raw_load_total, (int, float)) and not isinstance(raw_load_total, bool):
+                    raw_load_daily = getattr(first_load, "e_daily", None)
+                    load_daily_val = float(raw_load_daily) if isinstance(raw_load_daily, (int, float)) and not isinstance(raw_load_daily, bool) else 0.0
+                    load_base = max(0.0, round(float(raw_load_total) - load_daily_val, 2))
+            except Exception as e:
+                logger.debug(f"[GridLoadService] Could not restore load base for project {project_id}: {e}")
+
+        logger.info(
+            f"[GridLoadService] Restored daily base from RealtimeDB for project {project_id} ({today_str}): "
+            f"import_base={imp_base}, export_base={exp_base}"
+        )
+        return {
+            "date": today,
+            "e_import_base": imp_base,
+            "e_export_base": exp_base,
+            "e_load_base": load_base,
+            "needs_realtime_anchor": False,
+        }
+
     def _get_or_update_daily_base(self, project_id: int, e_import_total: float, e_export_total: float, e_load_total: float) -> Dict[str, Any]:
-        today = date.today()
-        base = self._daily_bases.get(project_id)
-        
-        if not base or base.get("date") != today:
+        today = self._today()
+        with self._base_lock:
+            base = self._daily_bases.get(project_id)
+
+            if base and base.get("date") == today:
+                if e_import_total < base["e_import_base"] and (e_import_total > 0 or base["e_import_base"] < 100.0):
+                    logger.warning(
+                        f"[GridLoadService] Counter rollback detected for project {project_id}: "
+                        f"e_import_total={e_import_total} < import_base={base['e_import_base']}. Re-anchoring."
+                    )
+                    base["e_import_base"] = e_import_total
+                if e_export_total < base["e_export_base"] and (e_export_total > 0 or base["e_export_base"] < 100.0):
+                    logger.warning(
+                        f"[GridLoadService] Counter rollback detected for project {project_id}: "
+                        f"e_export_total={e_export_total} < export_base={base['e_export_base']}. Re-anchoring."
+                    )
+                    base["e_export_base"] = e_export_total
+                return base
+
+            restored = self._restore_base_from_realtime_db(
+                project_id, today, e_import_total, e_export_total, e_load_total
+            )
+            if restored is not None:
+                self._daily_bases[project_id] = restored
+                return restored
+
             base = {
                 "date": today,
                 "e_import_base": e_import_total,
                 "e_export_base": e_export_total,
                 "e_load_base": e_load_total,
+                "needs_realtime_anchor": (self.realtime_db is not None),
             }
             self._daily_bases[project_id] = base
-            logger.info(f"[GridLoadService] Reset daily base for project {project_id}: import_base={e_import_total}, export_base={e_export_total}")
-            
-        return base
+            logger.info(
+                f"[GridLoadService] Reset daily base for project {project_id} ({today.isoformat()}): "
+                f"import_base={e_import_total}, export_base={e_export_total}"
+            )
+            return base
+
+    def _persist_daily_anchor(self, project_id: int, grid_dict: dict, load_dict: dict) -> bool:
+        """Lưu ngay bản ghi mốc 00:00 xuống RealtimeDB khi chuyển ngày mới."""
+        if not self.realtime_db:
+            return False
+
+        saved_any = False
+        try:
+            if hasattr(self.realtime_db, "post_grid_realtime"):
+                self.realtime_db.post_grid_realtime(GridRealtimeCreate(
+                    project_id=project_id,
+                    e_import_daily=grid_dict.get("e_import_daily"),
+                    e_export_daily=grid_dict.get("e_export_daily"),
+                    e_import_total=grid_dict.get("e_import_total"),
+                    e_export_total=grid_dict.get("e_export_total"),
+                    u_a=grid_dict.get("u_a"),
+                    u_b=grid_dict.get("u_b"),
+                    u_c=grid_dict.get("u_c"),
+                    i_a=grid_dict.get("i_a"),
+                    i_b=grid_dict.get("i_b"),
+                    i_c=grid_dict.get("i_c"),
+                    p_a=grid_dict.get("p_a"),
+                    p_b=grid_dict.get("p_b"),
+                    p_c=grid_dict.get("p_c"),
+                    p_grid_total=grid_dict.get("p_grid_total"),
+                    p_ac_grid_total=grid_dict.get("p_ac_grid_total"),
+                    q_grid_total=grid_dict.get("q_grid_total"),
+                    s_grid_total=grid_dict.get("s_grid_total"),
+                    pf=grid_dict.get("pf"),
+                    f=grid_dict.get("f"),
+                    created_at=grid_dict.get("updated_at"),
+                ))
+                saved_any = True
+            if hasattr(self.realtime_db, "post_load_realtime"):
+                self.realtime_db.post_load_realtime(LoadRealtimeCreate(
+                    project_id=project_id,
+                    e_daily=load_dict.get("e_daily"),
+                    e_total=load_dict.get("e_total"),
+                    p_load=load_dict.get("p_load"),
+                    e_backup_daily=load_dict.get("e_backup_daily"),
+                    e_backup_total=load_dict.get("e_backup_total"),
+                    u_backup_a=load_dict.get("u_backup_a"),
+                    u_backup_b=load_dict.get("u_backup_b"),
+                    u_backup_c=load_dict.get("u_backup_c"),
+                    i_backup_a=load_dict.get("i_backup_a"),
+                    i_backup_b=load_dict.get("i_backup_b"),
+                    i_backup_c=load_dict.get("i_backup_c"),
+                    p_backup_a=load_dict.get("p_backup_a"),
+                    p_backup_b=load_dict.get("p_backup_b"),
+                    p_backup_c=load_dict.get("p_backup_c"),
+                    s_backup_load=load_dict.get("s_backup_load"),
+                    e_smart_daily=load_dict.get("e_smart_daily"),
+                    e_smart_total=load_dict.get("e_smart_total"),
+                    u_smart_a=load_dict.get("u_smart_a"),
+                    u_smart_b=load_dict.get("u_smart_b"),
+                    u_smart_c=load_dict.get("u_smart_c"),
+                    i_smart_a=load_dict.get("i_smart_a"),
+                    i_smart_b=load_dict.get("i_smart_b"),
+                    i_smart_c=load_dict.get("i_smart_c"),
+                    p_smart_a=load_dict.get("p_smart_a"),
+                    p_smart_b=load_dict.get("p_smart_b"),
+                    p_smart_c=load_dict.get("p_smart_c"),
+                    s_smart_load=load_dict.get("s_smart_load"),
+                    created_at=load_dict.get("updated_at"),
+                ))
+                saved_any = True
+            if saved_any:
+                logger.info(
+                    f"[GridLoadService] Saved daily anchor snapshot to RealtimeDB for project {project_id}: "
+                    f"e_import_total={grid_dict.get('e_import_total')}, e_export_total={grid_dict.get('e_export_total')}"
+                )
+        except Exception as e:
+            logger.error(f"[GridLoadService] Failed to save daily anchor snapshot for project {project_id}: {e}")
+            return False
+        return saved_any
 
     def calculate(
         self,
@@ -229,10 +412,20 @@ class GridLoadService:
         calc_e_load_total = max(0.0, round(e_inv_total + e_import_total - e_export_total, 2))
         final_e_load_total = round(_num(raw_e_load_total), 2) if (raw_e_load_total is not None and _num(raw_e_load_total) > 0) else calc_e_load_total
         
-        # Quản lý mốc ngày cho lưới
-        base = self._get_or_update_daily_base(project_id, e_import_total, e_export_total, final_e_load_total)
-        e_import_daily = max(0.0, round(e_import_total - base["e_import_base"], 2))
-        e_export_daily = max(0.0, round(e_export_total - base["e_export_base"], 2))
+        # Quản lý mốc ngày cho lưới (tránh chốt mốc 0.0 giả khi meter chưa có dữ liệu e_pt_*)
+        has_meter_energy = (
+            meter_data.get("e_pt_import") is not None
+            or meter_data.get("e_pt_export") is not None
+            or e_import_total > 0
+            or e_export_total > 0
+        )
+        if has_meter_energy:
+            base = self._get_or_update_daily_base(project_id, e_import_total, e_export_total, final_e_load_total)
+            e_import_daily = max(0.0, round(e_import_total - base["e_import_base"], 2))
+            e_export_daily = max(0.0, round(e_export_total - base["e_export_base"], 2))
+        else:
+            e_import_daily = 0.0
+            e_export_daily = 0.0
         
         calc_e_load_daily = max(0.0, round(e_inv_daily_total + e_import_daily - e_export_daily, 2))
         final_e_load_daily = round(_num(raw_e_load_daily), 2) if (raw_e_load_daily is not None and _num(raw_e_load_daily) > 0) else calc_e_load_daily
@@ -366,5 +559,15 @@ class GridLoadService:
         # 5. Cập nhật vào CacheDB
         self.cache_db.upsert_grid_cache(project_id, grid_dict)
         self.cache_db.upsert_load_cache(project_id, load_dict)
+
+        # 6. Chốt mốc đầu ngày mới (00:00) trực tiếp vào RealtimeDB để chống mất mốc khi restart sớm
+        with self._base_lock:
+            base = self._daily_bases.get(project_id)
+            should_persist_anchor = bool(base and base.get("date") == self._today() and base.get("needs_realtime_anchor"))
+
+        if should_persist_anchor and self._persist_daily_anchor(project_id, grid_dict, load_dict):
+            with self._base_lock:
+                if project_id in self._daily_bases:
+                    self._daily_bases[project_id]["needs_realtime_anchor"] = False
 
         return grid_dict, load_dict
