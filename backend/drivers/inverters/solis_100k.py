@@ -1,7 +1,11 @@
-# drivers/solis_110k.py
+# drivers/solis_100k.py
 
-from typing import Dict, Any
+import logging
+from typing import Dict, Any, Optional
+from datetime import datetime
 from backend.drivers.inverters.base import BaseDriver
+
+logger = logging.getLogger(__name__)
 
 class Solis100k(BaseDriver):
 
@@ -89,6 +93,20 @@ class Solis100k(BaseDriver):
             "control": [
                 {"name": "power_limit_switch", "address": 3069, "length": 1, "type": "uint16", "scale": None},
                 {"name": "power_limit_value", "address": 3080, "length": 1, "type": "sint16", "scale": 10},
+                {"name": "startup_shutdown_holding", "address": 3006, "length": 1, "type": "uint16", "scale": None},
+                {"name": "startup_shutdown_coil", "address": 5000, "length": 1, "type": "coil", "scale": None},
+                {"name": "rtc_year", "address": 2999, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_month", "address": 3000, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_day", "address": 3001, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_hour", "address": 3002, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_minute", "address": 3003, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_second", "address": 3004, "length": 1, "type": "uint16", "scale": None},
+                {"name": "power_factor", "address": 3052, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "reactive_power_var", "address": 3082, "length": 1, "type": "sint16", "scale": 10},
+                {"name": "epm_ct_ratio", "address": 36507, "length": 1, "type": "uint16", "scale": None},
+                {"name": "epm_backflow_w", "address": 36508, "length": 1, "type": "uint16", "scale": 100},
+                {"name": "epm_mode", "address": 36510, "length": 1, "type": "uint16", "scale": None},
+                {"name": "epm_failsafe", "address": 36511, "length": 1, "type": "uint16", "scale": None},
             ]
 
         }
@@ -397,6 +415,9 @@ class Solis100k(BaseDriver):
     def write_power_limit_kw(self, kw: float) -> bool:
         return self.set_power_kw(kw)
 
+    def write_power_limit_percent(self, percent: float) -> bool:
+        return self.set_power_percent(percent)
+
     @staticmethod
     def _ensure_write_ok(response, action: str) -> bool:
         if response is None:
@@ -433,33 +454,184 @@ class Solis100k(BaseDriver):
 
         return self._ensure_write_ok(response, f"Write watt limit {watt}")
 
+    # --------------------------------
+    # Vận hành Bật / Tắt (Lifecycle)
+    # --------------------------------
+    def startup(self) -> bool:
+        """Bật biến tần Solis: Thử Single Coil 5000=0xFF00, fallback sang Holding Wire 3006=0xBE (Doc 3007)."""
+        try:
+            if hasattr(self.transport, "write_coil"):
+                res = self.transport.write_coil(address=5000, value=True, slave=self.slave_id)
+                if res and not (hasattr(res, "isError") and res.isError()):
+                    return True
+        except Exception:
+            pass
+        response = self.transport.write_register(address=3006, value=0x00BE, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Startup Solis inverter")
+
+    def shutdown(self) -> bool:
+        """Tắt biến tần Solis: Thử Single Coil 5000=0x0000, fallback sang Holding Wire 3006=0xDE (Doc 3007)."""
+        try:
+            if hasattr(self.transport, "write_coil"):
+                res = self.transport.write_coil(address=5000, value=False, slave=self.slave_id)
+                if res and not (hasattr(res, "isError") and res.isError()):
+                    return True
+        except Exception:
+            pass
+        response = self.transport.write_register(address=3006, value=0x00DE, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Shutdown Solis inverter")
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """Đồng bộ RTC: Wire 2999-3004 = Doc 3000-3005 (Y%100, M, D, H, M, S)."""
+        now = dt or datetime.now()
+        values = [now.year % 100, now.month, now.day, now.hour, now.minute, now.second]
+        response = self.transport.write_multiple_registers(address=2999, values=values, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Sync RTC Solis {now}")
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC: Wire 2999 count 6."""
+        try:
+            res = self.transport.read_holding_registers(address=2999, count=6, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                y, m, d, h, mi, s = res.registers
+                full_year = 2000 + y if y < 100 else y
+                return datetime(year=full_year, month=m, day=d, hour=h, minute=mi, second=s)
+        except Exception:
+            pass
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng & PF
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """Cài đặt PF: Wire 3052 = Doc 3053 (scale 1000)."""
+        raw_val = int(round(pf * 1000))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(address=3052, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set PF {pf}")
+
+    def set_reactive_power_kvar(self, kvar: float) -> bool:
+        """Cài đặt Q cố định: Wire 3082 = Doc 3083 (scale 10Var = kvar * 100)."""
+        raw_val = int(round(kvar * 100))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(address=3082, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set reactive power {kvar}kVar")
+
+    # --------------------------------
+    # Cấu hình Bám tải Ngoài EPM (Mục 5.7 - Không trừ 1)
+    # --------------------------------
+    def configure_epm(self, ct_ratio: int = 1, backflow_w: int = 0, mode: int = 1, failsafe: int = 1) -> bool:
+        """Cấu hình bộ bám tải ngoài EPM (36500-36520, không trừ 1)."""
+        try:
+            self.transport.write_register(address=36507, value=ct_ratio, slave=self.slave_id)
+            self.transport.write_register(address=36508, value=int(round(backflow_w / 100.0)), slave=self.slave_id)
+            self.transport.write_register(address=36510, value=mode, slave=self.slave_id)
+            self.transport.write_register(address=36511, value=failsafe, slave=self.slave_id)
+            return True
+        except Exception as e:
+            logger.warning(f"Configure EPM error: {e}")
+            return False
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "power_limit_w", "startup", "shutdown",
+            "sync_rtc", "rtc", "power_factor", "reactive_power", "configure_epm", "operation_state"
+        ]
+
     def read_power_limit(self):
-        res_switch = self.transport.read_holding_registers(
-            address=3069,
-            count=1,
-            slave=self.slave_id
-        )
-        if res_switch.isError():
-            raise Exception(f"Read power limit switch failed: {res_switch}")
+        try:
+            res_switch = self.transport.read_holding_registers(
+                address=3069,
+                count=1,
+                slave=self.slave_id
+            )
+            res_val = self.transport.read_holding_registers(
+                address=3080,
+                count=1,
+                slave=self.slave_id
+            )
+            if res_switch and not (hasattr(res_switch, "isError") and res_switch.isError()) and \
+               res_val and not (hasattr(res_val, "isError") and res_val.isError()):
+                mode = res_switch.registers[0]
+                val_10w = res_val.registers[0]
+                if val_10w & 0x8000:
+                    val_10w -= 0x10000
+                limit_w = val_10w * 10
+                cap = getattr(self, "capacity_kw", 100.0) or 100.0
+                return {
+                    "mode": mode,
+                    "enabled": bool(mode in (1, 0x00AA)),
+                    "limit_w": limit_w,
+                    "kw": round(limit_w / 1000.0, 2),
+                    "percent": round((limit_w / (cap * 1000.0)) * 100, 1)
+                }
+        except Exception:
+            pass
+        return {"mode": 0, "enabled": False, "limit_w": 0, "kw": 0.0, "percent": 0.0}
 
-        res_val = self.transport.read_holding_registers(
-            address=3080,
-            count=1,
-            slave=self.slave_id
-        )
-        if res_val.isError():
-            raise Exception(f"Read power limit value failed: {res_val}")
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt PF: Wire 3052 (scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=3052, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
 
-        mode = res_switch.registers[0]
-        val_10w = res_val.registers[0]
-        
-        if val_10w & 0x8000:
-            val_10w -= 0x10000
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng: Wire 3082 (scale 10Var = 0.01 kVar)."""
+        result = {"kvar": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=3082, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                result["raw"] = val
+                result["kvar"] = round(val / 100.0, 2)
+        except Exception:
+            pass
+        return result
 
-        return {
-            "mode": mode,
-            "limit_w": val_10w * 10
-        }
+    def read_epm_settings(self) -> Dict[str, Any]:
+        """Đọc cấu hình bộ bám tải ngoài EPM: 36507-36511."""
+        result = {"ct_ratio": 1, "backflow_w": 0, "mode": 1, "failsafe": 1}
+        try:
+            res = self.transport.read_holding_registers(address=36507, count=5, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                regs = res.registers
+                result["ct_ratio"] = regs[0]
+                result["backflow_w"] = regs[1] * 100
+                result["mode"] = regs[3]
+                result["failsafe"] = regs[4]
+        except Exception:
+            pass
+        return result
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """Đọc trạng thái vận hành Solis: Wire 3006 (0xBE: Start, 0xDE: Stop)."""
+        result = {"state": "UNKNOWN", "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=3006, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                if val == 0x00BE:
+                    result["state"] = "RUNNING"
+                elif val == 0x00DE:
+                    result["state"] = "STOPPED"
+        except Exception:
+            pass
+        return result
 
     def read_power(self):
         # Read Active power from 3005-3006 (address 3004)

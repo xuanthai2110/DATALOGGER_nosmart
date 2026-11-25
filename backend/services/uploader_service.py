@@ -21,14 +21,28 @@ class UploaderService:
                 server_id = data.get("server_id")
                 if not project_id or not server_id: continue
                 
-                # Look up server_account_id
+                # Look up project metadata & server_account_id
                 proj_meta = self.metadata_db.get_project(project_id)
-                if not proj_meta or not proj_meta.server_account_id:
-                    logger.warning(f"Project {project_id} has no server account. Skipping upload.")
+                if not proj_meta:
+                    # Nếu project_id trong outbox thực chất là server_id (ví dụ project_id=16 chính là server_id của Project 1)
+                    projects = self.metadata_db.get_projects()
+                    proj_meta = next((p for p in projects if p.server_id == project_id or p.server_id == server_id), None)
+
+                account_id = getattr(proj_meta, "server_account_id", None) if proj_meta else None
+                if not account_id:
+                    # Tự động fallback sang tài khoản đầu tiên trong server_accounts
+                    accounts = self.metadata_db.get_server_accounts()
+                    if accounts:
+                        account_id = accounts[0].id
+                        logger.info(f"[Uploader] Project {project_id} (server_id={server_id}) resolved to account {account_id} ({accounts[0].name}).")
+                    else:
+                        logger.warning(f"[Uploader] Project {project_id} (server_id={server_id}) has no server account. Skipping upload.")
+                        continue
+
+                token = self.auth.get_access_token(account_id)
+                if not token:
+                    logger.warning(f"[Uploader] No token available for account {account_id}. Skipping upload.")
                     continue
-                
-                token = self.auth.get_access_token(proj_meta.server_account_id)
-                if not token: continue
 
                 data_type = data.get("data_type", "Project")
                 payload = data.copy()
@@ -37,6 +51,43 @@ class UploaderService:
                 payload.pop("server_id", None)
                 payload.pop("data_type", None)
                 payload.pop("timestamp", None)
+
+                # --- Xử lý gửi bù trạng thái Schedule (Gửi PATCH lên Server) ---
+                if data_type == "Schedule_Status":
+                    sched_id = payload.get("schedule_id")
+                    if not sched_id:
+                        self.db.delete_from_outbox(data["id"])
+                        continue
+                    url = f"{API_BASE_URL.rstrip('/')}/api/control-schedules/{sched_id}"
+                    patch_body = {}
+                    if "status" in payload:
+                        patch_body["status"] = payload["status"]
+                    if "end_at" in payload:
+                        patch_body["end_at"] = payload["end_at"]
+                    if "fields" in payload and isinstance(payload["fields"], dict):
+                        patch_body.update(payload["fields"])
+                    
+                    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+                    logger.info(f"[Uploader] Sending Schedule_Status for schedule {sched_id} to {url} (payload={patch_body})...")
+                    try:
+                        response = requests.patch(url, json=patch_body, headers=headers, timeout=15)
+                        if response.status_code == 401:
+                            token = self.auth.handle_unauthorized(proj_meta.server_account_id)
+                            if token:
+                                headers["Authorization"] = f"Bearer {token}"
+                                response = requests.patch(url, json=patch_body, headers=headers, timeout=15)
+                        
+                        if response.status_code in (200, 201):
+                            self.db.delete_from_outbox(data["id"])
+                            logger.info(f"[Uploader] SUCCESS: Synced Schedule_Status for schedule {sched_id} (status={response.status_code})")
+                        elif response.status_code == 404:
+                            self.db.delete_from_outbox(data["id"])
+                            logger.warning(f"[Uploader] Schedule {sched_id} not found on server (404). Deleted from outbox.")
+                        else:
+                            logger.warning(f"[Uploader] Retry failed for Schedule_Status {sched_id} (status={response.status_code}): {response.text}")
+                    except Exception as upload_err:
+                        logger.warning(f"[Uploader] Network error syncing Schedule_Status {sched_id}: {upload_err}. Retrying next cycle.")
+                    continue
                 
                 tel_ver = (getattr(proj_meta, "telemetry_version", "v1") or "v1").lower()
                 if data_type == "EVN":

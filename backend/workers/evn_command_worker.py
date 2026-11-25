@@ -26,7 +26,7 @@ class EVNCommandWorker(threading.Thread):
     Chạy trong container Polling.
     """
 
-    POLL_INTERVAL = 2  # Kiểm tra lệnh mới mỗi 2 giây
+    POLL_INTERVAL = 5  # Kiểm tra lệnh mới mỗi 5 giây (thay vì 2s để giảm tải đĩa SD)
 
     def __init__(self, realtime_db: RealtimeDB, control_service: ControlService):
         super().__init__()

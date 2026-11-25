@@ -20,6 +20,10 @@ class ScheduleService:
         self.auth = AuthService(metadata_db)
         self.fetch_retry_count = 5
         self.fetch_retry_delay_sec = 0.5
+        # Bộ nhớ đệm RAM cho danh sách schedules để tránh đọc thẻ SD liên tục mỗi giây
+        self._cache_all_schedules: Optional[List[ControlScheduleResponse]] = None
+        self._cache_all_schedules_time: float = 0.0
+        self._cache_ttl_sec: float = 5.0
 
     def _remote_schedule_url(self, schedule_id: int) -> str:
         base = API_BASE_URL.rstrip("/")
@@ -111,29 +115,131 @@ class ScheduleService:
             updated_at=remote_schedule.get("updated_at"),
         )
 
-    def get_all(self) -> List[ControlScheduleResponse]:
+    def invalidate_cache(self):
+        self._cache_all_schedules = None
+        self._cache_all_schedules_time = 0.0
+
+    def get_active_schedules(self, use_cache: bool = True) -> List[ControlScheduleResponse]:
+        """Chỉ lấy các schedule 'còn hạn' để lưu trên RAM cache (TTL 5s):
+        - Đang chờ chạy (SCHEDULED) hoặc đang chạy (RUNNING) hoặc vừa dừng (STOPPED)
+        - HOẶC thời gian kết thúc end_at thuộc ngày hôm nay trở đi.
+        """
+        now = time.time()
+        if use_cache and self._cache_all_schedules is not None and (now - self._cache_all_schedules_time) < self._cache_ttl_sec:
+            return self._cache_all_schedules
+        schedules = self.db.get_active_schedules()
+        self._cache_all_schedules = schedules
+        self._cache_all_schedules_time = now
+        return schedules
+
+    def get_all(self, use_cache: bool = True, only_active: bool = True) -> List[ControlScheduleResponse]:
+        """Mặc định chỉ lấy các schedule còn hạn để tiết kiệm RAM. Truyền only_active=False nếu cần lấy toàn bộ lịch sử."""
+        if only_active:
+            return self.get_active_schedules(use_cache=use_cache)
         return self.db.get_all_schedules()
 
     def get(self, schedule_id: int) -> Optional[ControlScheduleResponse]:
         return self.db.get_schedule(schedule_id)
 
+    def push_status_to_outbox(self, schedule_id: int, status: str, fields: Optional[dict] = None):
+        """Đẩy bản tin trạng thái lịch vào uploader_outbox để đảm bảo gửi bù khi mất mạng / mất điện."""
+        try:
+            sched = self.get(schedule_id)
+            if not sched:
+                logger.warning(f"[ScheduleService] Cannot push outbox: schedule {schedule_id} not found")
+                return
+            project_id = sched.project_id
+            proj = self.metadata_db.get_project(project_id) if project_id else None
+            server_id = getattr(proj, "server_id", None) or project_id
+
+            data = {
+                "schedule_id": schedule_id,
+                "status": status,
+            }
+            if fields:
+                data["fields"] = fields
+
+            self.db.post_to_outbox(
+                project_id=project_id,
+                server_id=server_id,
+                data=data,
+                data_type="Schedule_Status"
+            )
+            logger.info(f"[ScheduleService] Queued Schedule_Status in outbox for schedule {schedule_id} -> {status}")
+        except Exception as e:
+            logger.error(f"[ScheduleService] Failed to push schedule status to outbox: {e}")
+
     def create(self, data: ControlScheduleCreate) -> ControlScheduleResponse:
         logger.info(f"[ScheduleService] Creating schedule: {data}")
-        return self.db.upsert_schedule(data, schedule_id=data.id)
+        res = self.db.upsert_schedule(data, schedule_id=data.id)
+        self.invalidate_cache()
+        return res
 
     def update(self, schedule_id: int, data: ControlScheduleUpdate):
         logger.info(f"[ScheduleService] Updating schedule {schedule_id}")
         self.db.patch_schedule(schedule_id, data)
+        self.invalidate_cache()
 
     def update_status(self, schedule_id: int, status: str, sync_remote: bool = False):
         logger.info(f"[ScheduleService] Updating status of schedule {schedule_id} to {status}")
         self.db.patch_schedule(schedule_id, ControlScheduleUpdate(status=status))
+        self.invalidate_cache()
         if sync_remote:
-            self.patch_remote_status(schedule_id, status)
+            # 1. Đưa vào outbox để đảm bảo gửi bù khi mất mạng / cúp điện
+            self.push_status_to_outbox(schedule_id, status)
+            # 2. Thử gửi ngay lập tức qua fast-path (nếu có mạng thì đồng bộ tức thì)
+            try:
+                self.patch_remote_status(schedule_id, status)
+            except Exception as e:
+                logger.warning(f"[ScheduleService] Direct patch remote status failed: {e}. Will be retried by uploader.")
 
     def delete(self, schedule_id: int):
         logger.info(f"[ScheduleService] Deleting schedule {schedule_id}")
         self.db.delete_schedule(schedule_id)
+        self.invalidate_cache()
+
+    def recover_on_startup(self):
+        """Khôi phục trạng thái khi khởi động lại sau cúp điện hoặc restart container:
+        - Nạp các lịch còn hạn lên RAM
+        - Phát hiện các lịch bị gián đoạn (RUNNING hoặc SCHEDULED nhưng đã quá hạn end_at) để chốt trạng thái COMPLETED
+        """
+        logger.info("[ScheduleService] Checking for interrupted/expired schedules on startup...")
+        try:
+            expired = self.db.get_unreconciled_expired_schedules()
+            for s in expired:
+                logger.warning(
+                    f"[ScheduleService] Recovering interrupted schedule {s.id} (status={s.status}, end_at={s.end_at}) -> marking COMPLETED"
+                )
+                self.update_status(s.id, "COMPLETED", sync_remote=True)
+            self.invalidate_cache()
+            active = self.get_active_schedules(use_cache=False)
+            logger.info(f"[ScheduleService] Startup recovery completed. {len(active)} active schedules loaded into RAM.")
+        except Exception as e:
+            logger.error(f"[ScheduleService] Startup recovery error: {e}", exc_info=True)
+
+    def reconcile_end_of_day(self):
+        """Đối soát cuối ngày (chạy định kỳ lúc 23:50 đêm):
+        - Quét các schedule đã quá hạn nhưng chưa đồng bộ trạng thái cuối
+        - Kiểm tra trạng thái trên Server và chốt dứt điểm
+        - Làm sạch RAM cache
+        """
+        logger.info("[ScheduleService] Running end-of-day schedule reconciliation...")
+        try:
+            unreconciled = self.db.get_unreconciled_expired_schedules()
+            for s in unreconciled:
+                logger.info(f"[ScheduleService] Reconciling expired schedule {s.id}...")
+                remote = self.fetch_remote_schedule(s.id)
+                if remote:
+                    remote_status = remote.get("status")
+                    if remote_status in ("COMPLETED", "STOPPED", "FAILED", "CANCELLED"):
+                        self.db.patch_schedule(s.id, ControlScheduleUpdate(status=remote_status))
+                        continue
+                # Nếu remote chưa đổi hoặc không liên lạc được -> chốt COMPLETED và xếp hàng gửi bù vào outbox
+                self.update_status(s.id, "COMPLETED", sync_remote=True)
+            self.invalidate_cache()
+            logger.info("[ScheduleService] End-of-day reconciliation completed.")
+        except Exception as e:
+            logger.error(f"[ScheduleService] End-of-day reconciliation error: {e}", exc_info=True)
 
     def fetch_remote_schedule(self, schedule_id: int, project_server_id: Optional[int] = None) -> Optional[dict]:
         headers = self._get_headers(schedule_id=schedule_id, project_server_id=project_server_id)
@@ -247,6 +353,10 @@ class ScheduleService:
             return False
 
     def patch_remote_fields(self, schedule_id: int, payload: dict) -> bool:
+        # 1. Đưa vào outbox để đảm bảo gửi bù nếu mất mạng / mất điện
+        status_val = payload.get("status") or "STOPPED"
+        self.push_status_to_outbox(schedule_id, status_val, fields=payload)
+
         headers = self._get_headers(schedule_id=schedule_id)
         if not headers:
             return False
@@ -291,7 +401,7 @@ class ScheduleService:
         from datetime import datetime, timezone
 
         try:
-            schedules = self.db.get_all_schedules()
+            schedules = self.get_all()
             now_str = datetime.now(timezone.utc).isoformat()
             now = datetime.now(timezone.utc)
 

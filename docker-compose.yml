@@ -11,8 +11,8 @@ services:
     restart: always
     network_mode: "host"
     privileged: true
-    #mem_limit: 150m
-    #mem_reservation: 80m
+    mem_limit: 180m
+    mem_reservation: 100m
     command: ["python", "backend/app.py"]
     env_file:
       - .env
@@ -36,8 +36,8 @@ services:
     restart: always
     network_mode: "host"
     privileged: true
-    #mem_limit: 350m
-    #mem_reservation: 200m
+    mem_limit: 250m
+    mem_reservation: 100m
     command: ["python", "backend/scripts/run_polling.py"]
     env_file:
       - .env
@@ -62,8 +62,8 @@ services:
     container_name: datalogger_uploader
     restart: always
     network_mode: "host"
-    #mem_limit: 100m
-    #mem_reservation: 50m
+    mem_limit: 80m
+    mem_reservation: 30m
     command: ["python", "backend/scripts/run_uploader.py"]
     env_file:
       - .env

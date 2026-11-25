@@ -22,6 +22,10 @@ class BaseDB:
     def _connect(self):
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        # Tối ưu hóa bộ nhớ đệm và I/O cho Raspberry Pi (giảm đọc/ghi thẻ SD)
+        conn.execute("PRAGMA temp_store = MEMORY;")
+        conn.execute("PRAGMA cache_size = -8000;")       # 8MB RAM cache đọc cho SQLite
+        conn.execute("PRAGMA mmap_size = 33554432;")     # Ánh xạ 32MB bộ nhớ ảo (MMap) trực tiếp trên RAM
         return conn
 
     def _create_tables(self):

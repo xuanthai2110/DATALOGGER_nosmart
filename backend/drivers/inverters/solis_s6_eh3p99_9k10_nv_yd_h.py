@@ -112,6 +112,20 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
                 {"name": "enable_power_limit", "address": 43073, "length": 1, "type": "uint16", "scale": None},
                 {"name": "power_limit_kw", "address": 43074, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "power_limit_percent", "address": 44112, "length": 1, "type": "uint16", "scale": 0.01},
+                {"name": "power_on_off", "address": 43007, "length": 1, "type": "uint16", "scale": None},
+                {"name": "reset_fault", "address": 43008, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_year", "address": 43000, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_month", "address": 43001, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_day", "address": 43002, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_hour", "address": 43003, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_minute", "address": 43004, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_second", "address": 43005, "length": 1, "type": "uint16", "scale": None},
+                {"name": "power_factor", "address": 43041, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "reactive_power_ratio", "address": 43040, "length": 1, "type": "sint16", "scale": 0.1},
+                {"name": "battery_work_mode_switch", "address": 43110, "length": 1, "type": "uint16", "scale": None},
+                {"name": "battery_force_charge_soc", "address": 43010, "length": 1, "type": "uint16", "scale": 1.0},
+                {"name": "battery_overdischarge_soc", "address": 43011, "length": 1, "type": "uint16", "scale": 1.0},
+                {"name": "battery_soc_upper_limit", "address": 44110, "length": 1, "type": "uint16", "scale": 1.0},
             ],
         }
 
@@ -430,6 +444,276 @@ class Soliss6eh3p999k10nvydh(BaseDriver):
         p_ok = self.write_power_limit_percent(100.0)
         e_ok = self.enable_power_limit(False)
         return p_ok or e_ok
+
+    # --------------------------------
+    # Vận hành Bật / Tắt / Khởi động lại (Lifecycle)
+    # --------------------------------
+    def startup(self) -> bool:
+        """Bật biến tần Solis S6: Ghi 0x00BE vào thanh ghi 43007."""
+        try:
+            res = self.transport.write_register(address=43007, value=0x00BE, slave=self.slave_id)
+            return bool(res and not (hasattr(res, "isError") and res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] startup failed: {e}")
+            return False
+
+    def shutdown(self) -> bool:
+        """Tắt biến tần Solis S6: Ghi 0x00DE vào thanh ghi 43007."""
+        try:
+            res = self.transport.write_register(address=43007, value=0x00DE, slave=self.slave_id)
+            return bool(res and not (hasattr(res, "isError") and res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] shutdown failed: {e}")
+            return False
+
+    def restart(self) -> bool:
+        """Khởi động lại Solis S6: Shutdown sau đó Startup."""
+        ok_off = self.shutdown()
+        ok_on = self.startup()
+        return ok_off and ok_on
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC (43000..43005)
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """
+        Đồng bộ RTC Solis S6:
+        43000: Năm (0-99 đại diện 2000-2099)
+        43001: Tháng (1-12)
+        43002: Ngày (1-31)
+        43003: Giờ (0-23)
+        43004: Phút (0-59)
+        43005: Giây (0-59)
+        """
+        now = dt or datetime.now()
+        values = [now.year % 100, now.month, now.day, now.hour, now.minute, now.second]
+        try:
+            if hasattr(self.transport, "write_multiple_registers"):
+                res = self.transport.write_multiple_registers(address=43000, values=values, slave=self.slave_id)
+            elif hasattr(self.transport, "write_registers"):
+                res = self.transport.write_registers(address=43000, values=values, slave=self.slave_id)
+            else:
+                res = None
+                for idx, v in enumerate(values):
+                    res = self.transport.write_register(address=43000 + idx, value=v, slave=self.slave_id)
+            return bool(res and not (hasattr(res, "isError") and res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] sync_rtc failed: {e}")
+            return False
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC từ thanh ghi 43000 (count 6)."""
+        try:
+            res = self.transport.read_holding_registers(address=43000, count=6, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                y, m, d, h, mi, s = res.registers
+                full_year = 2000 + y if y < 100 else y
+                return datetime(year=full_year, month=m, day=d, hour=h, minute=mi, second=s)
+        except Exception as e:
+            logger.debug(f"[Solis 99.9K] read_rtc error: {e}")
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng & PF
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """
+        Cài đặt hệ số công suất PF (Thanh ghi 43041, scale 1000, [-1.0 .. 1.0]).
+        """
+        try:
+            pf = max(-1.0, min(1.0, float(pf)))
+            raw_val = int(round(pf * 1000))
+            if raw_val < 0:
+                raw_val = raw_val & 0xFFFF
+            res = self.transport.write_register(address=43041, value=raw_val, slave=self.slave_id)
+            return bool(res and not (hasattr(res, "isError") and res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] set_power_factor failed: {e}")
+            return False
+
+    def set_reactive_power_percent(self, q_pct: float) -> bool:
+        """
+        Cài đặt tỷ lệ công suất phản kháng theo % (Thanh ghi 43040, scale 0.1%).
+        """
+        try:
+            raw_val = int(round(q_pct * 10))
+            if raw_val < 0:
+                raw_val = raw_val & 0xFFFF
+            res = self.transport.write_register(address=43040, value=raw_val, slave=self.slave_id)
+            return bool(res and not (hasattr(res, "isError") and res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] set_reactive_power_percent failed: {e}")
+            return False
+
+    # --------------------------------
+    # Quản lý Chế độ Pin Lưu trữ (Bảng 119 - Read-Modify-Write thanh ghi 43110)
+    # --------------------------------
+    MODE_BIT_MAP = {
+        "self_consumption": 0,    # Bit 0: Tự dùng tối đa
+        "feed_in_priority": 1,    # Bit 1: Ưu tiên phát lưới
+        "off_grid": 2,            # Bit 2: Chế độ độc lập
+        "battery_wakeup": 3,      # Bit 3: Đánh thức pin
+        "backup": 4,              # Bit 4: Dự phòng mất lưới
+        "grid_charge": 5,         # Bit 5: Cho phép sạc từ lưới
+        "feed_in_priority_2": 6,  # Bit 6: Ưu tiên phát lưới 2
+        "peak_shaving": 8,        # Bit 8: Cắt đỉnh phụ tải Peak-shaving
+    }
+
+    def set_battery_work_mode(self, mode: str, enable: bool = True) -> bool:
+        """
+        Cài đặt chế độ làm việc pin lưu trữ qua thanh ghi 43110 (Bảng 119) sử dụng Read-Modify-Write.
+        """
+        bit = self.MODE_BIT_MAP.get(mode.lower())
+        if bit is None:
+            logger.error(f"[Solis 99.9K] Unsupported battery mode '{mode}'. Supported: {list(self.MODE_BIT_MAP.keys())}")
+            return False
+
+        try:
+            read_res = self.transport.read_holding_registers(address=43110, count=1, slave=self.slave_id)
+            if not read_res or (hasattr(read_res, "isError") and read_res.isError()):
+                logger.error(f"[Solis 99.9K] Cannot read register 43110 for mode modification")
+                return False
+
+            curr_val = read_res.registers[0]
+            if enable:
+                new_val = curr_val | (1 << bit)
+            else:
+                new_val = curr_val & ~(1 << bit)
+
+            write_res = self.transport.write_register(address=43110, value=new_val, slave=self.slave_id)
+            return bool(write_res and not (hasattr(write_res, "isError") and write_res.isError()))
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] set_battery_work_mode failed: {e}")
+            return False
+
+    def set_battery_soc_limits(
+        self,
+        force_charge_soc: Optional[int] = None,
+        min_discharge_soc: Optional[int] = None,
+        max_charge_soc: Optional[int] = None,
+    ) -> bool:
+        """
+        Cài đặt các ngưỡng SOC pin lưu trữ:
+        - force_charge_soc: Ngưỡng sạc cưỡng bức (Thanh ghi 43010, 0-100%)
+        - min_discharge_soc: Ngưỡng ngắt xả Over-discharge SOC (Thanh ghi 43011, 0-100%)
+        - max_charge_soc: Ngưỡng sạc tối đa Upper Limit (Thanh ghi 44110, 0-100%)
+        """
+        ok = True
+        try:
+            if force_charge_soc is not None:
+                val = max(0, min(100, int(force_charge_soc)))
+                res = self.transport.write_register(address=43010, value=val, slave=self.slave_id)
+                ok = ok and bool(res and not (hasattr(res, "isError") and res.isError()))
+            if min_discharge_soc is not None:
+                val = max(0, min(100, int(min_discharge_soc)))
+                res = self.transport.write_register(address=43011, value=val, slave=self.slave_id)
+                ok = ok and bool(res and not (hasattr(res, "isError") and res.isError()))
+            if max_charge_soc is not None:
+                val = max(0, min(100, int(max_charge_soc)))
+                res = self.transport.write_register(address=44110, value=val, slave=self.slave_id)
+                ok = ok and bool(res and not (hasattr(res, "isError") and res.isError()))
+            return ok
+        except Exception as e:
+            logger.error(f"[Solis 99.9K] set_battery_soc_limits failed: {e}")
+            return False
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "startup", "shutdown", "restart",
+            "sync_rtc", "rtc", "power_factor", "reactive_power", "battery_settings",
+            "battery_work_mode", "battery_soc_limits", "operation_state"
+        ]
+
+    # =========================================================
+    # ============ CÁC HÀM ĐỌC THÔNG SỐ CÀI ĐẶT (READ SETTINGS) ==
+    # =========================================================
+
+    def read_power_limit(self) -> Dict[str, Any]:
+        """Đọc cài đặt giới hạn công suất Solis S6: 43073 (switch), 43074 (kW), 44112 (%)."""
+        result = {"enabled": False, "kw": 0.0, "percent": 0.0}
+        try:
+            res_sw = self.transport.read_holding_registers(address=43073, count=2, slave=self.slave_id)
+            if res_sw and not (hasattr(res_sw, "isError") and res_sw.isError()):
+                result["enabled"] = bool(res_sw.registers[0] == 1)
+                result["kw"] = round(res_sw.registers[1] * 0.1, 1)
+            res_pct = self.transport.read_holding_registers(address=44112, count=1, slave=self.slave_id)
+            if res_pct and not (hasattr(res_pct, "isError") and res_pct.isError()):
+                result["percent"] = round(res_pct.registers[0] / 100.0, 1)
+        except Exception as e:
+            logger.debug(f"[Solis 99.9K] read_power_limit error: {e}")
+        return result
+
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt hệ số công suất: 43041 (scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=43041, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
+
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt tỷ lệ công suất phản kháng %: 43040 (scale 10 = 0.1%)."""
+        result = {"percent": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=43040, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                result["raw"] = val
+                result["percent"] = round(val / 10.0, 1)
+        except Exception:
+            pass
+        return result
+
+    def read_battery_settings(self) -> Dict[str, Any]:
+        """Đọc toàn bộ cấu hình pin lưu trữ: Chế độ làm việc (43110) và các ngưỡng SOC (43010, 43011, 44110)."""
+        result = {
+            "work_mode_raw": 0,
+            "active_modes": [],
+            "force_charge_soc": 10,
+            "min_discharge_soc": 10,
+            "max_charge_soc": 100
+        }
+        try:
+            res_mode = self.transport.read_holding_registers(address=43110, count=1, slave=self.slave_id)
+            if res_mode and not (hasattr(res_mode, "isError") and res_mode.isError()):
+                val = res_mode.registers[0]
+                result["work_mode_raw"] = val
+                result["active_modes"] = [name for name, bit in self.MODE_BIT_MAP.items() if (val & (1 << bit))]
+
+            res_soc = self.transport.read_holding_registers(address=43010, count=2, slave=self.slave_id)
+            if res_soc and not (hasattr(res_soc, "isError") and res_soc.isError()):
+                result["force_charge_soc"] = res_soc.registers[0]
+                result["min_discharge_soc"] = res_soc.registers[1]
+
+            res_max = self.transport.read_holding_registers(address=44110, count=1, slave=self.slave_id)
+            if res_max and not (hasattr(res_max, "isError") and res_max.isError()):
+                result["max_charge_soc"] = res_max.registers[0]
+        except Exception as e:
+            logger.debug(f"[Solis 99.9K] read_battery_settings error: {e}")
+        return result
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """Đọc trạng thái vận hành Solis S6: 43007 (0xBE: Start, 0xDE: Stop)."""
+        result = {"state": "UNKNOWN", "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=43007, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                if val == 0x00BE:
+                    result["state"] = "RUNNING"
+                elif val == 0x00DE:
+                    result["state"] = "STOPPED"
+        except Exception:
+            pass
+        return result
 
 
 # Aliases để hệ thống nạp động tự nhận dạng

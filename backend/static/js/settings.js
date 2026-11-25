@@ -35,6 +35,8 @@ function getLocalModelSpecs(brand, model, cap) {
             specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 115.0, rate_dc_kwp: 172.5, phase_count: 3, firmware_version: "V1.0" };
         } else if (m.includes("110")) {
             specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 110.0, rate_dc_kwp: 132.0, phase_count: 3, firmware_version: "V1.0" };
+        } else if (m.includes("100")) {
+            specs = { mppt_count: 10, strings_per_mppt: 2, string_count: 20, rate_ac_kw: 100.0, rate_dc_kwp: 150.0, phase_count: 3, firmware_version: "V1.0" };
         } else if (m.includes("60")) {
             specs = { mppt_count: 6, strings_per_mppt: 2, string_count: 12, rate_ac_kw: 60.0, rate_dc_kwp: 72.0, phase_count: 3, firmware_version: "V1.0" };
         }
@@ -1375,6 +1377,10 @@ async function startInverterScan() {
     if (selectedDriverTemplate === "huawei_auto") {
 
         brand = "Huawei"; model = ""; driverName = "Huawei";
+
+    } else if (selectedDriverTemplate === "huawei_sun2000_100ktl_m1") {
+
+        brand = "Huawei"; model = "SUN2000-100KTL-M1"; driverName = "Huawei";
 
     } else if (selectedDriverTemplate === "huawei_sun2000_110ktl") {
 

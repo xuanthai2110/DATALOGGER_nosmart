@@ -19,6 +19,7 @@ class ScheduleWorker(threading.Thread):
         self.interval = interval
         self.daemon = True
         self._stop_event = threading.Event()
+        self._last_reconciled_date = None
 
     def stop(self):
         self._stop_event.set()
@@ -31,10 +32,27 @@ class ScheduleWorker(threading.Thread):
 
     def run(self):
         logger.info(f"Schedule Worker started (Interval: {self.interval}s)")
+
+        # 1. Khôi phục trạng thái khi khởi động (Self-Healing sau cúp điện)
+        try:
+            self.schedule_service.recover_on_startup()
+        except Exception as e:
+            logger.error(f"[ScheduleWorker] Startup recovery failed: {e}", exc_info=True)
+
         while not self._stop_event.is_set():
             t0 = time.time()
             try:
                 now = datetime.now()
+
+                # 2. Đối soát cuối ngày lúc 23:50 đêm (chạy 1 lần/ngày)
+                today_str = now.strftime("%Y-%m-%d")
+                if now.hour == 23 and now.minute >= 50 and self._last_reconciled_date != today_str:
+                    try:
+                        self.schedule_service.reconcile_end_of_day()
+                        self._last_reconciled_date = today_str
+                    except Exception as rec_err:
+                        logger.error(f"[ScheduleWorker] End-of-day reconciliation error: {rec_err}")
+
                 schedules = self.schedule_service.get_all()
 
                 for s in schedules:

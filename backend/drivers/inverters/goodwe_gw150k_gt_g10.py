@@ -18,7 +18,7 @@
 # │    - Slave ID mặc định     : 247                                │
 # └─────────────────────────────────────────────────────────────────┘
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from datetime import datetime
 from backend.drivers.inverters.base import BaseDriver
 
@@ -142,6 +142,20 @@ class Goodwegw150kgtg10(BaseDriver):
                 {"name": "active_power_fixed_w",  "address": 42404, "length": 2, "type": "uint32", "scale": 1},
                 # Đặt công suất tác dụng theo % định mức (0.1 %Pn) [0 .. 1100] (1000 = 100.0%)
                 {"name": "active_power_percent",  "address": 42407, "length": 1, "type": "uint16", "scale": 0.1},
+                # Đồng bộ thời gian RTC (Đóng gói byte MSB/LSB Y/M, D/H, M/S)
+                {"name": "rtc_packed",            "address": 41313, "length": 3, "type": "uint16", "scale": None},
+                # Hệ số công suất PF (Gain 1000 -> Scale 0.001)
+                {"name": "power_factor",          "address": 42413, "length": 1, "type": "sint16", "scale": 0.001},
+                # Bù công suất phản kháng cố định (Var)
+                {"name": "reactive_power_var",    "address": 42411, "length": 2, "type": "sint32", "scale": 1.0},
+                # Công tắc quét bóng MPPT (0: Tắt, 1: Bật)
+                {"name": "shadow_scan_switch",    "address": 42022, "length": 1, "type": "uint16", "scale": None},
+                # Chu kỳ quét bóng MPPT (10 - 300 phút)
+                {"name": "shadow_scan_period",    "address": 41347, "length": 1, "type": "uint16", "scale": None},
+                # Công tắc sửa chữa PID (0: Off, 1: On, 2: Auto)
+                {"name": "pid_repair_switch",     "address": 42061, "length": 1, "type": "uint16", "scale": None},
+                # Chế độ hoạt động PID (0: Off, 1: On)
+                {"name": "pid_work_mode",         "address": 42067, "length": 1, "type": "uint16", "scale": None},
             ],
         }
 
@@ -602,6 +616,252 @@ class Goodwegw150kgtg10(BaseDriver):
             slave=self.slave_id,
         )
         return self._ensure_write_ok(response, "Kích hoạt tắt máy (Power OFF)")
+
+    def startup(self) -> bool:
+        """Bật máy hòa lưới (Startup/Power ON)."""
+        return self.power_on()
+
+    def shutdown(self) -> bool:
+        """Tắt máy hòa lưới (Shutdown/Power OFF)."""
+        return self.power_off()
+
+    def restart(self) -> bool:
+        """Khởi động lại inverter: Shutdown sau đó Startup."""
+        ok_off = self.shutdown()
+        ok_on = self.startup()
+        return ok_off and ok_on
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC (Thanh ghi 41313..41315)
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """
+        Đồng bộ RTC cho GoodWe GT Series (Addr 41313, 3 thanh ghi):
+        Reg 41313: High Byte = Year % 100, Low Byte = Month
+        Reg 41314: High Byte = Day, Low Byte = Hour
+        Reg 41315: High Byte = Minute, Low Byte = Second
+        """
+        now = dt or datetime.now()
+        v1 = ((now.year % 100) << 8) | (now.month & 0xFF)
+        v2 = (now.day << 8) | (now.hour & 0xFF)
+        v3 = (now.minute << 8) | (now.second & 0xFF)
+        
+        if hasattr(self.transport, "write_multiple_registers"):
+            response = self.transport.write_multiple_registers(
+                address=41313, values=[v1, v2, v3], slave=self.slave_id
+            )
+        elif hasattr(self.transport, "write_registers"):
+            response = self.transport.write_registers(
+                address=41313, values=[v1, v2, v3], slave=self.slave_id
+            )
+        else:
+            self.transport.write_register(address=41313, value=v1, slave=self.slave_id)
+            self.transport.write_register(address=41314, value=v2, slave=self.slave_id)
+            response = self.transport.write_register(address=41315, value=v3, slave=self.slave_id)
+            
+        return self._ensure_write_ok(response, f"Sync RTC GoodWe GT {now}")
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC từ thanh ghi 41313 (count 3)."""
+        try:
+            res = self.transport.read_holding_registers(address=41313, count=3, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                r = res.registers
+                year = 2000 + (r[0] >> 8)
+                month = r[0] & 0xFF
+                day = r[1] >> 8
+                hour = r[1] & 0xFF
+                minute = r[2] >> 8
+                second = r[2] & 0xFF
+                return datetime(year=year, month=month, day=day, hour=hour, minute=minute, second=second)
+        except Exception:
+            pass
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng & PF
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """
+        Cài đặt hệ số công suất (PF).
+        Thanh ghi 42413: S16, scale 1000, phạm vi [-1.0 .. 1.0].
+        """
+        pf = max(-1.0, min(1.0, float(pf)))
+        raw_val = int(round(pf * 1000))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(
+            address=42413, value=raw_val, slave=self.slave_id
+        )
+        return self._ensure_write_ok(response, f"Set PF {pf}")
+
+    def set_reactive_power_kvar(self, kvar: float) -> bool:
+        """
+        Cài đặt công suất phản kháng theo kVar.
+        Thanh ghi 42411: S32 (2 thanh ghi), đơn vị Var (Var = kvar * 1000).
+        """
+        var_val = int(round(kvar * 1000.0))
+        if var_val < 0:
+            var_u32 = (1 << 32) + var_val
+        else:
+            var_u32 = var_val
+        high = (var_u32 >> 16) & 0xFFFF
+        low = var_u32 & 0xFFFF
+        
+        if hasattr(self.transport, "write_multiple_registers"):
+            response = self.transport.write_multiple_registers(
+                address=42411, values=[high, low], slave=self.slave_id
+            )
+        elif hasattr(self.transport, "write_registers"):
+            response = self.transport.write_registers(
+                address=42411, values=[high, low], slave=self.slave_id
+            )
+        else:
+            self.transport.write_register(address=42411, value=high, slave=self.slave_id)
+            response = self.transport.write_register(address=42412, value=low, slave=self.slave_id)
+            
+        return self._ensure_write_ok(response, f"Set reactive power {kvar}kVar")
+
+    # --------------------------------
+    # Cấu hình MPPT Shadow Scan & PID
+    # --------------------------------
+    def set_shadow_scan(self, enable: bool, interval_min: int = 60) -> bool:
+        """
+        Bật/tắt quét đổ bóng MPPT Shadow Scan.
+        Thanh ghi 42022: Công tắc (0: Tắt, 1: Bật).
+        Thanh ghi 41347: Chu kỳ quét (10 - 300 phút).
+        """
+        val_sw = 1 if enable else 0
+        resp_sw = self.transport.write_register(address=42022, value=val_sw, slave=self.slave_id)
+        self._ensure_write_ok(resp_sw, f"Set Shadow Scan Switch={enable}")
+        if enable:
+            interval_min = max(10, min(300, interval_min))
+            resp_int = self.transport.write_register(address=41347, value=interval_min, slave=self.slave_id)
+            self._ensure_write_ok(resp_int, f"Set Shadow Scan Interval={interval_min}m")
+        return True
+
+    def set_pid_recovery(self, mode: int = 1) -> bool:
+        """
+        Cấu hình tính năng phục hồi PID (Anti-PID / PID Repair).
+        Thanh ghi 42061: PID Repair Switch (0: Off, 1: On, 2: Auto).
+        Thanh ghi 42067: PID Work Mode (0: Off, 1: On).
+        """
+        mode = max(0, min(2, mode))
+        work_mode = 1 if mode > 0 else 0
+        r1 = self.transport.write_register(address=42061, value=mode, slave=self.slave_id)
+        self._ensure_write_ok(r1, f"Set PID switch mode={mode}")
+        r2 = self.transport.write_register(address=42067, value=work_mode, slave=self.slave_id)
+        return self._ensure_write_ok(r2, f"Set PID work mode={work_mode}")
+
+    # =========================================================
+    # ============ CÁC HÀM ĐỌC THÔNG SỐ CÀI ĐẶT (READ SETTINGS) ==
+    # =========================================================
+
+    def read_power_limit(self) -> Dict[str, Any]:
+        """Đọc cài đặt giới hạn công suất: 42008 (Switch), 42407 (%Pn scale 10)."""
+        result = {"enabled": False, "percent": 0.0, "kw": 0.0}
+        try:
+            res_sw = self.transport.read_holding_registers(address=42008, count=1, slave=self.slave_id)
+            if res_sw and not (hasattr(res_sw, "isError") and res_sw.isError()):
+                result["enabled"] = bool(res_sw.registers[0] == 1)
+
+            res_pct = self.transport.read_holding_registers(address=42407, count=1, slave=self.slave_id)
+            if res_pct and not (hasattr(res_pct, "isError") and res_pct.isError()):
+                pct = round(res_pct.registers[0] / 10.0, 1)
+                result["percent"] = pct
+                result["kw"] = round((pct / 100.0) * self.rated_power_kw, 2)
+        except Exception:
+            pass
+        return result
+
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt hệ số công suất: 42413 (scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=42413, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
+
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng: 42411 (S32, Var)."""
+        result = {"kvar": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=42411, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = (res.registers[0] << 16) + res.registers[1]
+                if val > 0x7FFFFFFF:
+                    val -= 0x100000000
+                result["raw"] = val
+                result["kvar"] = round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return result
+
+    def read_shadow_scan(self) -> Dict[str, Any]:
+        """Đọc cấu hình MPPT Shadow Scan: 42022 (Switch), 41347 (Interval min)."""
+        result = {"enabled": False, "interval_min": 60}
+        try:
+            res_sw = self.transport.read_holding_registers(address=42022, count=1, slave=self.slave_id)
+            if res_sw and not (hasattr(res_sw, "isError") and res_sw.isError()):
+                result["enabled"] = bool(res_sw.registers[0] == 1)
+            res_int = self.transport.read_holding_registers(address=41347, count=1, slave=self.slave_id)
+            if res_int and not (hasattr(res_int, "isError") and res_int.isError()):
+                result["interval_min"] = res_int.registers[0]
+        except Exception:
+            pass
+        return result
+
+    def read_pid_recovery(self) -> Dict[str, Any]:
+        """Đọc cấu hình Anti-PID: 42061 (Mode: 0=Off, 1=On, 2=Auto), 42067 (Work mode: 0=Off, 1=On)."""
+        result = {"mode": 0, "work_mode": 0, "enabled": False}
+        try:
+            res_m = self.transport.read_holding_registers(address=42061, count=1, slave=self.slave_id)
+            if res_m and not (hasattr(res_m, "isError") and res_m.isError()):
+                mode = res_m.registers[0]
+                result["mode"] = mode
+                result["enabled"] = bool(mode > 0)
+            res_w = self.transport.read_holding_registers(address=42067, count=1, slave=self.slave_id)
+            if res_w and not (hasattr(res_w, "isError") and res_w.isError()):
+                result["work_mode"] = res_w.registers[0]
+        except Exception:
+            pass
+        return result
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """Đọc trạng thái vận hành GoodWe GT: 40264 (0x55: Stop, 0xAA: Start) và WorkMode (35758)."""
+        result = {"state": "UNKNOWN", "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=40264, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                if val == 0x00AA:
+                    result["state"] = "RUNNING"
+                elif val == 0x0055:
+                    result["state"] = "STOPPED"
+            if result["state"] == "UNKNOWN":
+                res_wm = self.transport.read_holding_registers(address=35758, count=1, slave=self.slave_id)
+                if res_wm and not (hasattr(res_wm, "isError") and res_wm.isError()):
+                    wm = res_wm.registers[0]
+                    if wm == 1:
+                        result["state"] = "RUNNING"
+                    elif wm == 0:
+                        result["state"] = "WAITING"
+        except Exception:
+            pass
+        return result
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "power_limit_w", "power_on", "power_off",
+            "startup", "shutdown", "restart", "sync_rtc", "rtc", "power_factor",
+            "reactive_power", "shadow_scan", "pid_recovery", "operation_state"
+        ]
 
 
 # Các định danh tương thích (Aliases)

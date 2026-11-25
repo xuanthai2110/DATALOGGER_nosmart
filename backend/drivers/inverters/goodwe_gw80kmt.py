@@ -39,7 +39,8 @@
 #   Lưu ý: Thanh ghi 854 ghi chú "used with register 563" — đó là cặp
 #   dành cho NON-MT (563 là PacL non-MT). KHÔNG dùng 854 cho GW80KMT.
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from datetime import datetime
 from backend.drivers.inverters.base import BaseDriver
 
 
@@ -190,6 +191,20 @@ class Goodwegw80kmt(BaseDriver):
                 {"name": "power_limit_percent",  "address": 292, "length": 1, "type": "uint16", "scale": 1.0},
                 # Active Power Adjust (direct)    addr=256  (0-100 %) — không cần switch
                 {"name": "active_power_adjust",  "address": 256, "length": 1, "type": "uint16", "scale": 1.0},
+                # Power On (addr 288, Write 0)
+                {"name": "power_on",             "address": 288, "length": 1, "type": "uint16", "scale": None},
+                # Power Off (addr 289, Write 0)
+                {"name": "power_off",            "address": 289, "length": 1, "type": "uint16", "scale": None},
+                # Restart (addr 290, Write 0)
+                {"name": "restart",              "address": 290, "length": 1, "type": "uint16", "scale": None},
+                # RTC Packed (addr 16, 3 words)
+                {"name": "rtc_packed",           "address": 16,  "length": 3, "type": "uint16", "scale": None},
+                # Power Factor (addr 257)
+                {"name": "power_factor",         "address": 257, "length": 1, "type": "uint16", "scale": None},
+                # Reactive Power Adjust (addr 258, S32)
+                {"name": "reactive_power_var",   "address": 258, "length": 2, "type": "sint32", "scale": 1.0},
+                # Shadow Mode Switch (addr 312, 1=On, 0=Off)
+                {"name": "shadow_mode_switch",   "address": 312, "length": 1, "type": "uint16", "scale": None},
             ],
         }
 
@@ -628,23 +643,222 @@ class Goodwegw80kmt(BaseDriver):
 
     def read_power_limit(self) -> Dict[str, Any]:
         """Đọc trạng thái và giá trị giới hạn công suất hiện tại."""
-        res_sw = self.transport.read_holding_registers(
-            address=291, count=1, slave=self.slave_id
+        result = {"mode": 0, "enabled": False, "percent": 0.0, "limit_w": 0}
+        try:
+            res_sw = self.transport.read_holding_registers(
+                address=291, count=1, slave=self.slave_id
+            )
+            res_val = self.transport.read_holding_registers(
+                address=292, count=1, slave=self.slave_id
+            )
+            if res_sw and not (hasattr(res_sw, "isError") and res_sw.isError()) and \
+               res_val and not (hasattr(res_val, "isError") and res_val.isError()):
+                mode = res_sw.registers[0]     # 0=Off, 1=On
+                percent = float(res_val.registers[0])    # 0-100 %
+                result["mode"] = mode
+                result["enabled"] = bool(mode == 1)
+                result["percent"] = percent
+                result["limit_w"] = int(percent / 100.0 * 80_000)
+        except Exception:
+            pass
+        return result
+
+    # --------------------------------
+    # Vận hành Bật / Tắt / Khởi động lại (WO)
+    # --------------------------------
+    def startup(self) -> bool:
+        """Bật máy (Power On): Ghi 0 vào thanh ghi 288."""
+        response = self.transport.write_register(address=288, value=0, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Startup GoodWe MT (Power ON)")
+
+    def shutdown(self) -> bool:
+        """Tắt máy (Power Off): Ghi 0 vào thanh ghi 289."""
+        response = self.transport.write_register(address=289, value=0, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Shutdown GoodWe MT (Power OFF)")
+
+    def restart(self) -> bool:
+        """Khởi động lại (Restart): Ghi 0 vào thanh ghi 290."""
+        response = self.transport.write_register(address=290, value=0, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Restart GoodWe MT")
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC (Thanh ghi 16..18)
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """
+        Đồng bộ RTC GoodWe Customer (Thanh ghi 16..18, đóng gói MSB/LSB):
+        Addr 16: MSB Năm % 100, LSB Tháng (0-99, 1-12)
+        Addr 17: MSB Ngày, LSB Giờ (1-31, 0-23)
+        Addr 18: MSB Phút, LSB Giây (0-59, 0-59)
+        Bắt buộc ghi gộp cả 3 thanh ghi qua FC 10H.
+        """
+        now = dt or datetime.now()
+        v16 = ((now.year % 100) << 8) | (now.month & 0xFF)
+        v17 = (now.day << 8) | (now.hour & 0xFF)
+        v18 = (now.minute << 8) | (now.second & 0xFF)
+        
+        if hasattr(self.transport, "write_multiple_registers"):
+            response = self.transport.write_multiple_registers(
+                address=16, values=[v16, v17, v18], slave=self.slave_id
+            )
+        elif hasattr(self.transport, "write_registers"):
+            response = self.transport.write_registers(
+                address=16, values=[v16, v17, v18], slave=self.slave_id
+            )
+        else:
+            self.transport.write_register(address=16, value=v16, slave=self.slave_id)
+            self.transport.write_register(address=17, value=v17, slave=self.slave_id)
+            response = self.transport.write_register(address=18, value=v18, slave=self.slave_id)
+            
+        return self._ensure_write_ok(response, f"Sync RTC GoodWe MT {now}")
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC từ thanh ghi 16 count 3."""
+        try:
+            res = self.transport.read_holding_registers(address=16, count=3, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                r = res.registers
+                year = 2000 + (r[0] >> 8)
+                month = r[0] & 0xFF
+                day = r[1] >> 8
+                hour = r[1] & 0xFF
+                minute = r[2] >> 8
+                second = r[2] & 0xFF
+                return datetime(year=year, month=month, day=day, hour=hour, minute=minute, second=second)
+        except Exception:
+            pass
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng & PF
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """
+        Cài đặt hệ số công suất PF (Thanh ghi 257, chuẩn IEEE 1547).
+        [1..20]: Lagging 0.99 .. 0.80
+        [80..100]: Leading 0.80 .. 1.00
+        Nếu truyền số nguyên [1..100], ghi trực tiếp.
+        Nếu truyền float [-1.0 .. 1.0], tự quy đổi theo dải.
+        """
+        if 1 <= pf <= 100 and float(pf).is_integer():
+            val = int(pf)
+        elif pf > 0:
+            # Leading 0.80 - 1.0 -> 80 - 100
+            val = int(round(80 + (min(1.0, max(0.8, pf)) - 0.8) / 0.2 * 20))
+        else:
+            # Lagging 0.99 - 0.80 -> 1 - 20
+            abs_pf = min(1.0, max(0.8, abs(pf)))
+            val = int(round(1 + (1.0 - abs_pf) / 0.2 * 19))
+            
+        response = self.transport.write_register(address=257, value=val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set PF {pf} (reg 257={val})")
+
+    def set_reactive_power_kvar(self, kvar: float) -> bool:
+        """
+        Cài đặt công suất phản kháng (Thanh ghi 258, S32 2 registers, đơn vị Var).
+        """
+        var_val = int(round(kvar * 1000.0))
+        if var_val < 0:
+            var_u32 = (1 << 32) + var_val
+        else:
+            var_u32 = var_val
+        high = (var_u32 >> 16) & 0xFFFF
+        low = var_u32 & 0xFFFF
+        
+        if hasattr(self.transport, "write_multiple_registers"):
+            response = self.transport.write_multiple_registers(
+                address=258, values=[high, low], slave=self.slave_id
+            )
+        elif hasattr(self.transport, "write_registers"):
+            response = self.transport.write_registers(
+                address=258, values=[high, low], slave=self.slave_id
+            )
+        else:
+            self.transport.write_register(address=258, value=high, slave=self.slave_id)
+            response = self.transport.write_register(address=259, value=low, slave=self.slave_id)
+            
+        return self._ensure_write_ok(response, f"Set reactive power {kvar}kVar")
+
+    def set_shadow_scan(self, enable: bool) -> bool:
+        """Bật/tắt chế độ Shadow mode (Thanh ghi 312: 1=Bật, 0=Tắt)."""
+        response = self.transport.write_register(
+            address=312, value=1 if enable else 0, slave=self.slave_id
         )
-        if res_sw.isError():
-            raise Exception(f"Đọc power limit switch thất bại: {res_sw}")
+        return self._ensure_write_ok(response, f"Set Shadow mode={enable}")
 
-        res_val = self.transport.read_holding_registers(
-            address=292, count=1, slave=self.slave_id
-        )
-        if res_val.isError():
-            raise Exception(f"Đọc power limit value thất bại: {res_val}")
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt hệ số công suất: thanh ghi 257."""
+        try:
+            res = self.transport.read_holding_registers(address=257, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val == 0xFFFF:
+                    return None
+                # Chuẩn IEEE 1547 của GoodWe: 1-20 lagging, 80-100 leading
+                if 80 <= val <= 100:
+                    return round(0.8 + (val - 80) / 20.0 * 0.2, 3)
+                elif 1 <= val <= 20:
+                    return round(-(1.0 - (val - 1) / 19.0 * 0.2), 3)
+                return float(val)
+        except Exception:
+            pass
+        return None
 
-        mode    = res_sw.registers[0]     # 0=Off, 1=On
-        percent = res_val.registers[0]    # 0-100 %
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng: thanh ghi 258 (S32, Var)."""
+        result = {"kvar": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=258, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = (res.registers[0] << 16) + res.registers[1]
+                if val == 0xFFFFFFFF:
+                    return result
+                if val > 0x7FFFFFFF:
+                    val -= 0x100000000
+                result["raw"] = val
+                result["kvar"] = round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return result
 
-        return {
-            "mode":    mode,
-            "percent": percent,
-            "limit_w": int(percent / 100.0 * 80_000),   # quy đổi sang W
-        }
+    def read_shadow_scan(self) -> Dict[str, Any]:
+        """Đọc trạng thái Shadow mode: thanh ghi 312."""
+        result = {"enabled": False, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=312, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                result["enabled"] = (val == 1)
+        except Exception:
+            pass
+        return result
+
+    def read_export_limit(self) -> Dict[str, Any]:
+        """Đọc cấu hình giới hạn phát lưới: thanh ghi 291 & 292."""
+        return self.read_power_limit()
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """
+        Đọc trạng thái vận hành GoodWe MT từ thanh ghi 782 (WorkMode).
+        Lưu ý: Không đọc 288/289/290 vì đây là các thanh ghi Write-Only.
+        """
+        modes = {0: "WAITING", 1: "RUNNING", 2: "FAULT"}
+        result = {"state": "UNKNOWN", "work_mode": 0, "description": "Unknown"}
+        try:
+            res = self.transport.read_holding_registers(address=782, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                code = res.registers[0]
+                result["work_mode"] = code
+                result["description"] = modes.get(code, f"Mode {code}")
+                result["state"] = modes.get(code, "UNKNOWN")
+        except Exception:
+            pass
+        return result
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "write_active_power_adjust",
+            "startup", "shutdown", "restart", "sync_rtc", "rtc", "power_factor",
+            "reactive_power", "export_limit", "shadow_scan", "operation_state"
+        ]

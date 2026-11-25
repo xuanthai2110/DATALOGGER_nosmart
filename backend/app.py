@@ -136,12 +136,16 @@ def index():
     return {"message": "Datalogger API is running. Frontend not found."}
 
 if __name__ == "__main__":
+    import os
     import uvicorn
     bind_host = app_config.WEB_BIND_HOST
     public_host = app_config.WEB_PUBLIC_HOST
     port = app_config.WEB_PORT
+    # Mặc định tắt reload để tiết kiệm tối đa CPU/RAM cho Raspberry Pi (Production).
+    # Chỉ bật nếu có biến môi trường WEB_RELOAD=true khi dev trên PC.
+    reload_mode = os.getenv("WEB_RELOAD", "false").lower() in ("true", "1", "yes")
     logger.info(
         f"Starting Solar Datalogger Backend on http://{public_host}:{port} "
-        f"(bind {bind_host}:{port})"
+        f"(bind {bind_host}:{port}, reload={reload_mode})"
     )
-    uvicorn.run("backend.app:app", host=bind_host, port=port, reload=True)
+    uvicorn.run("backend.app:app", host=bind_host, port=port, reload=reload_mode)

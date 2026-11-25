@@ -1,6 +1,7 @@
 # drivers/canadian_csi110ktl1400gl02e.py
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from datetime import datetime
 from backend.drivers.inverters.base import BaseDriver
 
 
@@ -66,6 +67,18 @@ class Canadiancsi110ktl1400gl02e(BaseDriver):
                 {"name": "active_power_mode", "address": 0x0602, "length": 1, "type": "uint16", "scale": None},
                 {"name": "local_power_limit_kw", "address": 0x0524, "length": 1, "type": "sint16", "scale": 0.1},
                 {"name": "remote_power_limit_percent", "address": 0x0708, "length": 1, "type": "sint16", "scale": 0.1},
+                {"name": "startup_shutdown", "address": 0x0700, "length": 1, "type": "uint16", "scale": None},
+                {"name": "reactive_power_mode", "address": 0x0601, "length": 1, "type": "uint16", "scale": None},
+                {"name": "remote_power_factor", "address": 0x0707, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "remote_reactive_power_ratio", "address": 0x0709, "length": 1, "type": "sint16", "scale": 0.1},
+                {"name": "full_mppt_scan", "address": 0x0603, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_year", "address": 0x0B24, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_month", "address": 0x0B25, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_day", "address": 0x0B26, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_hour", "address": 0x0B27, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_minute", "address": 0x0B28, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_second", "address": 0x0B29, "length": 1, "type": "uint16", "scale": None},
+                {"name": "pid_module_switch", "address": 0x0B42, "length": 1, "type": "uint16", "scale": None},
             ],
         }
 
@@ -455,3 +468,188 @@ class Canadiancsi110ktl1400gl02e(BaseDriver):
             "mode": mode,
             "limit_w": limit_w,
         }
+
+    # --------------------------------
+    # Vận hành Bật / Tắt / Khởi động lại (0x0700)
+    # --------------------------------
+    def startup(self) -> bool:
+        """Bật biến tần Canadian Solar: Ghi 0x5555 vào thanh ghi 0x0700."""
+        response = self.transport.write_register(address=0x0700, value=0x5555, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Startup Canadian Solar inverter")
+
+    def shutdown(self) -> bool:
+        """Tắt biến tần Canadian Solar: Ghi 0x7777 vào thanh ghi 0x0700."""
+        response = self.transport.write_register(address=0x0700, value=0x7777, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Shutdown Canadian Solar inverter")
+
+    def restart(self) -> bool:
+        """Khởi động lại Canadian Solar: Shutdown sau đó Startup."""
+        ok_off = self.shutdown()
+        ok_on = self.startup()
+        return ok_off and ok_on
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC (0x0B24..0x0B29)
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """
+        Đồng bộ RTC Canadian Solar:
+        0x0B24: Năm (2000-2099)
+        0x0B25: Tháng (1-12)
+        0x0B26: Ngày (1-31)
+        0x0B27: Giờ (0-23)
+        0x0B28: Phút (0-59)
+        0x0B29: Giây (0-59)
+        """
+        now = dt or datetime.now()
+        values = [now.year, now.month, now.day, now.hour, now.minute, now.second]
+        if hasattr(self.transport, "write_multiple_registers"):
+            response = self.transport.write_multiple_registers(
+                address=0x0B24, values=values, slave=self.slave_id
+            )
+        elif hasattr(self.transport, "write_registers"):
+            response = self.transport.write_registers(
+                address=0x0B24, values=values, slave=self.slave_id
+            )
+        else:
+            for idx, v in enumerate(values):
+                response = self.transport.write_register(address=0x0B24 + idx, value=v, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Sync RTC Canadian Solar {now}")
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC từ 0x0B24 (count 6)."""
+        try:
+            res = self.transport.read_holding_registers(address=0x0B24, count=6, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                y, m, d, h, mi, s = res.registers
+                return datetime(year=y, month=m, day=d, hour=h, minute=mi, second=s)
+        except Exception:
+            pass
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng & PF (Remote RAM mode 0x0601=1)
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """
+        Cài đặt hệ số công suất PF (Thanh ghi 0x0707, scale 0.001, [-1.0 .. 1.0]).
+        Tự động kích hoạt Remote Reactive mode (0x0601 = 1) để bảo vệ bộ nhớ EEPROM.
+        """
+        # 1. Bật Remote reactive mode
+        resp_mode = self.transport.write_register(address=0x0601, value=1, slave=self.slave_id)
+        self._ensure_write_ok(resp_mode, "Set Reactive power mode to Remote (0x0601=1)")
+        
+        # 2. Ghi PF vào 0x0707
+        raw_val = int(round(pf * 1000))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(address=0x0707, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set PF {pf} (0x0707={raw_val})")
+
+    def set_reactive_power_percent(self, q_pct: float) -> bool:
+        """
+        Cài đặt công suất phản kháng theo % (Thanh ghi 0x0709, scale 0.1%).
+        Tự động kích hoạt Remote Reactive mode (0x0601 = 1).
+        """
+        resp_mode = self.transport.write_register(address=0x0601, value=1, slave=self.slave_id)
+        self._ensure_write_ok(resp_mode, "Set Reactive power mode to Remote (0x0601=1)")
+        
+        raw_val = int(round(q_pct * 10))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(address=0x0709, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set reactive power ratio {q_pct}% (0x0709={raw_val})")
+
+    # --------------------------------
+    # Full MPPT Scan & PID
+    # --------------------------------
+    def set_shadow_scan(self, enable: bool) -> bool:
+        """Bật/tắt Full MPPT Scan (Thanh ghi 0x0603: 1=Bật, 0=Tắt)."""
+        response = self.transport.write_register(address=0x0603, value=1 if enable else 0, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set Full MPPT Scan={enable}")
+
+    def set_pid_recovery(self, enable: bool) -> bool:
+        """Bật/tắt PID Recovery (Thanh ghi 0x0B42: 1=Bật, 0=Tắt)."""
+        response = self.transport.write_register(address=0x0B42, value=1 if enable else 0, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set PID Module Switch={enable}")
+
+    # =========================================================
+    # ============ CÁC HÀM ĐỌC THÔNG SỐ CÀI ĐẶT (READ SETTINGS) ==
+    # =========================================================
+
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt hệ số công suất: 0x0707 (scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=0x0707, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
+
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng %: 0x0709 (scale 10 = 0.1%)."""
+        result = {"percent": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=0x0709, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                result["raw"] = val
+                result["percent"] = round(val / 10.0, 1)
+        except Exception:
+            pass
+        return result
+
+    def read_shadow_scan(self) -> Dict[str, Any]:
+        """Đọc trạng thái Full MPPT Scan: 0x0603."""
+        result = {"enabled": False, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=0x0603, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                result["enabled"] = (val == 1)
+        except Exception:
+            pass
+        return result
+
+    def read_pid_recovery(self) -> Dict[str, Any]:
+        """Đọc trạng thái PID Recovery: 0x0B42."""
+        result = {"enabled": False, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=0x0B42, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                result["enabled"] = (val == 1)
+        except Exception:
+            pass
+        return result
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """Đọc trạng thái vận hành Canadian Solar: 0x0700 (0x5555: Start, 0x7777: Stop)."""
+        result = {"state": "UNKNOWN", "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=0x0700, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                if val == 0x5555:
+                    result["state"] = "RUNNING"
+                elif val == 0x7777:
+                    result["state"] = "STOPPED"
+        except Exception:
+            pass
+        return result
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "power_limit_w", "startup", "shutdown",
+            "restart", "sync_rtc", "rtc", "power_factor", "reactive_power", "reactive_power_percent",
+            "shadow_scan", "pid_recovery", "operation_state"
+        ]

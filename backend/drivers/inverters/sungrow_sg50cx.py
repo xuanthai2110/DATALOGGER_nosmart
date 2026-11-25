@@ -1,4 +1,5 @@
-from typing import Dict, Any
+from typing import Dict, Any, Optional, List
+from datetime import datetime
 
 from backend.drivers.inverters.base import BaseDriver
 
@@ -66,6 +67,19 @@ class Sungrowsg50cx(BaseDriver):
                 {"name": "enable_power_limit", "address": 5006, "length": 1, "type": "uint16", "scale": None},
                 {"name": "power_limit_percent", "address": 5007, "length": 1, "type": "uint16", "scale": 0.1},
                 {"name": "power_limit_kw", "address": 5038, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "start_stop_reset", "address": 5005, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_year", "address": 4999, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_month", "address": 5000, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_day", "address": 5001, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_hour", "address": 5002, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_minute", "address": 5003, "length": 1, "type": "uint16", "scale": None},
+                {"name": "rtc_second", "address": 5004, "length": 1, "type": "uint16", "scale": None},
+                {"name": "export_limit_switch", "address": 5009, "length": 1, "type": "uint16", "scale": None},
+                {"name": "export_limit_value", "address": 5010, "length": 1, "type": "uint16", "scale": 1.0},
+                {"name": "power_factor_setting", "address": 5018, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "reactive_mode_switch", "address": 5035, "length": 1, "type": "uint16", "scale": None},
+                {"name": "reactive_power_percent", "address": 5036, "length": 1, "type": "sint16", "scale": 0.1},
+                {"name": "pid_recovery_switch", "address": 5040, "length": 1, "type": "uint16", "scale": None},
             ],
         }
 
@@ -339,8 +353,11 @@ class Sungrowsg50cx(BaseDriver):
         return data
 
     # =========================================================
-    # ================= CONTROL ===============================
+    # ================= CONTROL & SETTINGS ====================
     # =========================================================
+    # GHI CHÚ QUY TẮC ĐỊA CHỈ SUNGROW (ĐÃ XÁC THỰC TRÊN BIẾN TẦN THỰC TẾ):
+    # Tài liệu gốc Sungrow quy định: "Visit all registers by subtracting 1 from the register address"
+    # Wire Address (địa chỉ gửi qua pymodbus) = Doc Address (địa chỉ in trong tài liệu) - 1.
 
     @staticmethod
     def _ensure_write_ok(response, action: str) -> bool:
@@ -350,7 +367,9 @@ class Sungrowsg50cx(BaseDriver):
             raise Exception(f"{action} failed: {response}")
         return True
 
+    # 1. Giới hạn công suất P (Bảo toàn 100% logic cũ)
     def enable_power_limit(self, enable: bool) -> bool:
+        """Bật/tắt giới hạn công suất. Wire 5006 = Doc 5007 (0xAA: On, 0x55: Off)."""
         response = self.transport.write_register(
             address=5006,
             value=0xAA if enable else 0x55,
@@ -359,17 +378,222 @@ class Sungrowsg50cx(BaseDriver):
         return self._ensure_write_ok(response, f"Enable power limit={enable}")
 
     def write_power_limit_kw(self, kw: float) -> bool:
+        """Cài đặt công suất giới hạn theo kW. Wire 5038 = Doc 5039 (scale 10 = 0.1 kW)."""
         response = self.transport.write_register(
             address=5038,
-            value=int(kw * 10),
+            value=int(round(kw * 10)),
             slave=self.slave_id,
         )
         return self._ensure_write_ok(response, f"Write kW limit {kw}")
 
     def write_power_limit_percent(self, percent: float) -> bool:
+        """Cài đặt % công suất giới hạn. Wire 5007 = Doc 5008 (scale 10 = 0.1%)."""
         response = self.transport.write_register(
             address=5007,
-            value=int(percent * 10),
+            value=int(round(percent * 10)),
             slave=self.slave_id,
         )
         return self._ensure_write_ok(response, f"Write percent limit {percent}")
+
+    def set_power_kw(self, kw: float) -> bool:
+        """Alias tương thích ControlService."""
+        return self.write_power_limit_kw(kw)
+
+    def set_power_percent(self, percent: float) -> bool:
+        """Alias tương thích ControlService."""
+        return self.write_power_limit_percent(percent)
+
+    # 2. Vận hành On/Off/Reset
+    def startup(self) -> bool:
+        """Khởi động biến tần Sungrow. Wire 5005 = Doc 5006 (0xCF: Start)."""
+        response = self.transport.write_register(
+            address=5005,
+            value=0x00CF,
+            slave=self.slave_id,
+        )
+        return self._ensure_write_ok(response, "Startup Sungrow inverter")
+
+    def shutdown(self) -> bool:
+        """Tắt biến tần Sungrow. Wire 5005 = Doc 5006 (0xCE: Stop)."""
+        response = self.transport.write_register(
+            address=5005,
+            value=0x00CE,
+            slave=self.slave_id,
+        )
+        return self._ensure_write_ok(response, "Shutdown Sungrow inverter")
+
+    def restart(self) -> bool:
+        """Khởi động lại (Reset) biến tần Sungrow. Wire 5005 = Doc 5006 (0xBB: Reset)."""
+        response = self.transport.write_register(
+            address=5005,
+            value=0x00BB,
+            slave=self.slave_id,
+        )
+        return self._ensure_write_ok(response, "Restart/Reset Sungrow inverter")
+
+    # 3. Đồng bộ thời gian RTC
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """Đồng bộ thời gian RTC: Wire 4999-5004 = Doc 5000-5005 (Y, M, D, H, M, S)."""
+        now = dt or datetime.now()
+        values = [now.year, now.month, now.day, now.hour, now.minute, now.second]
+        response = self.transport.write_multiple_registers(
+            address=4999,
+            values=values,
+            slave=self.slave_id,
+        )
+        return self._ensure_write_ok(response, f"Sync RTC {now}")
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian RTC hiện tại: Wire 4999 count 6."""
+        try:
+            res = self.transport.read_holding_registers(address=4999, count=6, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                y, m, d, h, mi, s = res.registers
+                return datetime(year=y, month=m, day=d, hour=h, minute=mi, second=s)
+        except Exception:
+            pass
+        return None
+
+    # 4. Điều độ Công suất phản kháng & PF
+    def set_power_factor(self, pf: float) -> bool:
+        """Cài đặt PF: Bật Wire 5035 = 0xA1 (Doc 5036), ghi Wire 5018 = Doc 5019 (scale 1000)."""
+        m_res = self.transport.write_register(address=5035, value=0x00A1, slave=self.slave_id)
+        self._ensure_write_ok(m_res, "Enable PF mode (Wire 5035=0xA1)")
+        raw_val = int(round(pf * 1000))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        p_res = self.transport.write_register(address=5018, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(p_res, f"Set PF {pf}")
+
+    def set_reactive_power_percent(self, percent: float) -> bool:
+        """Cài đặt Q %: Bật Wire 5035 = 0xA2 (Doc 5036), ghi Wire 5036 = Doc 5037 (scale 10 = 0.1%)."""
+        m_res = self.transport.write_register(address=5035, value=0x00A2, slave=self.slave_id)
+        self._ensure_write_ok(m_res, "Enable Q% mode (Wire 5035=0xA2)")
+        raw_val = int(round(percent * 10))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        q_res = self.transport.write_register(address=5036, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(q_res, f"Set Q% {percent}%")
+
+    # 5. Bám tải phát lưới (Export power limit)
+    def set_export_limit(self, enabled: bool, limit_kw: float = 0.0, **kwargs) -> bool:
+        """Cài đặt bám tải: Wire 5009 (Doc 5010 switch: 0xAA/0x55), Wire 5010 (Doc 5011 limit value)."""
+        sw = 0xAA if enabled else 0x55
+        res_sw = self.transport.write_register(address=5009, value=sw, slave=self.slave_id)
+        self._ensure_write_ok(res_sw, f"Set export limit switch={enabled}")
+        if enabled and limit_kw > 0:
+            val = int(round(limit_kw))
+            res_val = self.transport.write_register(address=5010, value=val, slave=self.slave_id)
+            self._ensure_write_ok(res_val, f"Set export limit value {limit_kw}kW")
+        return True
+
+    # 6. Phục hồi PID
+    def set_pid_recovery(self, enable: bool) -> bool:
+        """Bật/tắt PID Recovery: Wire 5040 = Doc 5041 (0xAA: On, 0x55: Off)."""
+        val = 0xAA if enable else 0x55
+        res = self.transport.write_register(address=5040, value=val, slave=self.slave_id)
+        return self._ensure_write_ok(res, f"Set PID recovery={enable}")
+
+    # =========================================================
+    # ============ CÁC HÀM ĐỌC THÔNG SỐ CÀI ĐẶT (READ SETTINGS) ==
+    # =========================================================
+
+    def read_power_limit(self) -> Dict[str, Any]:
+        """Đọc cài đặt giới hạn công suất: Wire 5006 (Switch), 5007 (Percent), 5038 (kW)."""
+        result = {"enabled": False, "percent": 0.0, "kw": 0.0}
+        try:
+            res = self.transport.read_holding_registers(address=5006, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                sw_raw, pct_raw = res.registers[0], res.registers[1]
+                result["enabled"] = (sw_raw == 0x00AA)
+                result["percent"] = round(pct_raw / 10.0, 1)
+            res_kw = self.transport.read_holding_registers(address=5038, count=1, slave=self.slave_id)
+            if res_kw and not (hasattr(res_kw, "isError") and res_kw.isError()):
+                result["kw"] = round(res_kw.registers[0] / 10.0, 1)
+        except Exception:
+            pass
+        return result
+
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt hệ số công suất: Wire 5018 (scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=5018, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
+
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng: Wire 5035 (mode), 5036 (percent)."""
+        mode_names = {0x00A1: "power_factor", 0x00A2: "reactive_percent", 0x00A3: "reactive_kvar", 0x0055: "disabled"}
+        result = {"mode": "disabled", "percent": 0.0, "raw_mode": 0}
+        try:
+            res = self.transport.read_holding_registers(address=5035, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                raw_m, raw_v = res.registers[0], res.registers[1]
+                if raw_v > 32767:
+                    raw_v -= 65536
+                result["raw_mode"] = raw_m
+                result["mode"] = mode_names.get(raw_m, f"unknown_0x{raw_m:04X}")
+                result["percent"] = round(raw_v / 10.0, 1)
+        except Exception:
+            pass
+        return result
+
+    def read_export_limit(self) -> Dict[str, Any]:
+        """Đọc cài đặt bám tải phát lưới: Wire 5009 (switch), 5010 (kW)."""
+        result = {"enabled": False, "limit_kw": 0.0}
+        try:
+            res = self.transport.read_holding_registers(address=5009, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                sw, val = res.registers[0], res.registers[1]
+                result["enabled"] = (sw == 0x00AA)
+                result["limit_kw"] = float(val)
+        except Exception:
+            pass
+        return result
+
+    def read_pid_recovery(self) -> Dict[str, Any]:
+        """Đọc trạng thái phục hồi PID: Wire 5040 (0xAA: On, 0x55: Off)."""
+        result = {"enabled": False, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=5040, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                result["enabled"] = (val == 0x00AA)
+        except Exception:
+            pass
+        return result
+
+    def read_operation_state(self) -> Dict[str, Any]:
+        """Đọc trạng thái vận hành On/Off: Wire 5005 (0xCF: Start, 0xCE: Stop)."""
+        result = {"state": "UNKNOWN", "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=5005, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                result["raw"] = val
+                if val == 0x00CF:
+                    result["state"] = "RUNNING"
+                elif val == 0x00CE:
+                    result["state"] = "STOPPED"
+                elif val == 0x00BB:
+                    result["state"] = "RESETTING"
+        except Exception:
+            pass
+        return result
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "startup", "shutdown", "restart",
+            "sync_rtc", "rtc", "power_factor", "reactive_power", "export_limit", "pid_recovery", "operation_state"
+        ]
+
+
+SungrowSG50CX = Sungrowsg50cx
+

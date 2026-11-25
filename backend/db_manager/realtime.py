@@ -470,6 +470,37 @@ class RealtimeDB(BaseDB):
             rows = conn.execute("SELECT * FROM control_schedules ORDER BY start_at ASC").fetchall()
             return [self._deserialize_schedule_row(to_dataclass(ControlScheduleResponse, r)) for r in rows]
 
+    def get_active_schedules(self, reference_iso: Optional[str] = None) -> List[ControlScheduleResponse]:
+        """Chỉ lấy các schedule 'còn hạn' để lưu trên RAM:
+        - Đang chờ chạy (SCHEDULED) hoặc đang chạy (RUNNING) hoặc vừa dừng (STOPPED)
+        - HOẶC thời gian kết thúc end_at >= reference_iso (mặc định là đầu ngày hôm nay)
+        """
+        from datetime import datetime
+        if not reference_iso:
+            today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            reference_iso = today_start
+
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT * FROM control_schedules 
+                WHERE status IN ('SCHEDULED', 'RUNNING', 'STOPPED') 
+                   OR end_at >= ?
+                ORDER BY start_at ASC
+            """, (reference_iso,)).fetchall()
+            return [self._deserialize_schedule_row(to_dataclass(ControlScheduleResponse, r)) for r in rows]
+
+    def get_unreconciled_expired_schedules(self) -> List[ControlScheduleResponse]:
+        """Lấy các schedule đã quá hạn end_at nhưng trạng thái chưa chốt (vẫn SCHEDULED hoặc RUNNING)."""
+        from datetime import datetime
+        now_iso = datetime.now().isoformat()
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT * FROM control_schedules 
+                WHERE end_at < ? AND status IN ('SCHEDULED', 'RUNNING')
+                ORDER BY start_at ASC
+            """, (now_iso,)).fetchall()
+            return [self._deserialize_schedule_row(to_dataclass(ControlScheduleResponse, r)) for r in rows]
+
     def upsert_schedule(self, data: ControlScheduleCreate, schedule_id: Optional[int] = None) -> ControlScheduleResponse:
         data_dict = self._serialize_schedule_dict(asdict(data))
         with self._connect() as conn:

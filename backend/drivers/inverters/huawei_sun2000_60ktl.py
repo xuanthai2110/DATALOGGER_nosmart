@@ -1,6 +1,7 @@
 # drivers/huawei_sun2000_60ktl.py
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional, List
+from datetime import datetime, timezone
 from backend.drivers.inverters.base import BaseDriver
 
 class Huaweisun200060ktl(BaseDriver):
@@ -75,12 +76,21 @@ class Huaweisun200060ktl(BaseDriver):
                 {"name": "e_total",  "address": 32106, "length": 2, "type": "uint32", "scale": 0.01},
             ],
             "control": [
-                {"name": "p_set_kw","address": 40120,"length": 1,"type": "uint16","scale": 0.1},
-                {"name": "p_set_percent","address": 40125,"length": 1,"type": "uint16","scale": 0.1},       
-                {"name": "p_set_w","address": 40126,"length": 2,"type": "uint32","scale": 1      },
-                {"name": "power_factor","address": 40122,"length": 1,"type": "sint16","scale": 0.001 },
-                {"name": "q_over_s","address": 40123,"length": 1,"type": "sint16","scale": 0.001},
-                {"name": "q_set_var","address": 40129,"length": 2,"type": "sint32","scale": 1 }
+                {"name": "p_set_kw", "address": 40120, "length": 1, "type": "uint16", "scale": 0.1},
+                {"name": "p_set_percent", "address": 40125, "length": 1, "type": "uint16", "scale": 0.1},       
+                {"name": "p_set_w", "address": 40126, "length": 2, "type": "uint32", "scale": 1},
+                {"name": "power_factor", "address": 40122, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "q_over_s", "address": 40123, "length": 1, "type": "sint16", "scale": 0.001},
+                {"name": "q_set_var", "address": 40129, "length": 2, "type": "sint32", "scale": 1},
+                {"name": "startup", "address": 40200, "length": 1, "type": "uint16", "scale": None},
+                {"name": "shutdown", "address": 40201, "length": 1, "type": "uint16", "scale": None},
+                {"name": "system_time_utc", "address": 40000, "length": 2, "type": "uint32", "scale": None},
+                {"name": "time_zone", "address": 43006, "length": 1, "type": "sint16", "scale": None},
+                {"name": "failsafe_timeout", "address": 42019, "length": 2, "type": "uint32", "scale": None},
+                {"name": "failsafe_power_kw", "address": 42405, "length": 2, "type": "sint32", "scale": 0.001},
+                {"name": "active_power_control_mode", "address": 47415, "length": 1, "type": "uint16", "scale": None},
+                {"name": "max_feed_grid_power_kw", "address": 47416, "length": 2, "type": "sint32", "scale": 0.001},
+                {"name": "max_feed_grid_power_percent", "address": 47418, "length": 1, "type": "sint16", "scale": 0.1},
             ]
 
         }
@@ -423,6 +433,9 @@ class Huaweisun200060ktl(BaseDriver):
     def write_power_limit_kw(self, kw: float) -> bool:
         return self.set_power_kw(kw)
 
+    def write_power_limit_percent(self, percent: float) -> bool:
+        return self.set_power_percent(percent)
+
     @staticmethod
     def _ensure_write_ok(response, action: str) -> bool:
         if response is None:
@@ -484,33 +497,274 @@ class Huaweisun200060ktl(BaseDriver):
 
         return self._ensure_write_ok(response, f"Write watt limit {watt}")
 
+    # --------------------------------
+    # Vận hành Bật / Tắt (Lifecycle)
+    # --------------------------------
+    def startup(self) -> bool:
+        """Khởi động biến tần Huawei SUN2000 (ghi 0 vào 40200 WO)."""
+        response = self.transport.write_register(address=40200, value=0, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Startup Huawei SUN2000")
+
+    def shutdown(self) -> bool:
+        """Tắt biến tần Huawei SUN2000 (ghi 0 vào 40201 WO)."""
+        response = self.transport.write_register(address=40201, value=0, slave=self.slave_id)
+        return self._ensure_write_ok(response, "Shutdown Huawei SUN2000")
+
+    # --------------------------------
+    # Đồng bộ thời gian RTC
+    # --------------------------------
+    def sync_rtc(self, dt: Optional[datetime] = None) -> bool:
+        """Đồng bộ Epoch UTC seconds vào 40000 (U32, 2 words) và Timezone vào 43006 (min)."""
+        now = dt or datetime.now(timezone.utc)
+        epoch_sec = int(now.timestamp())
+        high = (epoch_sec >> 16) & 0xFFFF
+        low = epoch_sec & 0xFFFF
+        res_time = self.transport.write_multiple_registers(address=40000, values=[high, low], slave=self.slave_id)
+        self._ensure_write_ok(res_time, "Sync Epoch UTC time (40000)")
+        
+        try:
+            local_tz_offset = int((datetime.now() - datetime.utcnow()).total_seconds() / 60)
+            if -720 <= local_tz_offset <= 840:
+                raw_tz = local_tz_offset if local_tz_offset >= 0 else (local_tz_offset & 0xFFFF)
+                self.transport.write_register(address=43006, value=raw_tz, slave=self.slave_id)
+        except Exception:
+            pass
+        return True
+
+    def read_rtc(self) -> Optional[datetime]:
+        """Đọc thời gian Epoch UTC từ 40000 (2 words)."""
+        try:
+            res = self.transport.read_holding_registers(address=40000, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                epoch_sec = (res.registers[0] << 16) + res.registers[1]
+                return datetime.fromtimestamp(epoch_sec)
+        except Exception:
+            pass
+        return None
+
+    # --------------------------------
+    # Điều độ Công suất Phản kháng Q & PF
+    # --------------------------------
+    def set_power_factor(self, pf: float) -> bool:
+        """Cài đặt PF: thanh ghi 40122 (I16, scale 1000, dải -1..-0.8 & 0.8..1.0)."""
+        raw_val = int(round(pf * 1000))
+        if raw_val < 0:
+            raw_val = raw_val & 0xFFFF
+        response = self.transport.write_register(address=40122, value=raw_val, slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set PF {pf}")
+
+    def set_reactive_power_kvar(self, kvar: float) -> bool:
+        """Cài đặt công suất phản kháng: thanh ghi 40129 (I32, scale 1000, 2 words)."""
+        raw_val = int(round(kvar * 1000))
+        if raw_val < 0:
+            raw_val = (1 << 32) + raw_val
+        high = (raw_val >> 16) & 0xFFFF
+        low = raw_val & 0xFFFF
+        response = self.transport.write_multiple_registers(address=40129, values=[high, low], slave=self.slave_id)
+        return self._ensure_write_ok(response, f"Set reactive power {kvar}kVar")
+
+    # --------------------------------
+    # Bám tải (Zero Export) tích hợp Inverter
+    # --------------------------------
+    def set_export_limit(self, enabled: bool, limit_kw: float = 0.0, limit_pct: Optional[float] = None, **kwargs) -> bool:
+        """Cài đặt bám tải tích hợp (47415, 47416, 47418)."""
+        if not enabled:
+            res = self.transport.write_register(address=47415, value=0, slave=self.slave_id)
+            return self._ensure_write_ok(res, "Set Export Limit Mode=Unlimited (0)")
+        
+        if limit_pct is not None:
+            res_mode = self.transport.write_register(address=47415, value=7, slave=self.slave_id)
+            self._ensure_write_ok(res_mode, "Set Export Limit Mode=Percent (7)")
+            res_val = self.transport.write_register(address=47418, value=int(round(limit_pct * 10)), slave=self.slave_id)
+            return self._ensure_write_ok(res_val, f"Set Max Feed Grid Power {limit_pct}%")
+        elif limit_kw > 0:
+            res_mode = self.transport.write_register(address=47415, value=6, slave=self.slave_id)
+            self._ensure_write_ok(res_mode, "Set Export Limit Mode=kW (6)")
+            raw_val = int(round(limit_kw * 1000))
+            high = (raw_val >> 16) & 0xFFFF
+            low = raw_val & 0xFFFF
+            res_val = self.transport.write_multiple_registers(address=47416, values=[high, low], slave=self.slave_id)
+            return self._ensure_write_ok(res_val, f"Set Max Feed Grid Power {limit_kw}kW")
+        else:
+            res = self.transport.write_register(address=47415, value=5, slave=self.slave_id)
+            return self._ensure_write_ok(res, "Set Export Limit Mode=Zero Power (5)")
+
+    def set_failsafe(self, duration_sec: int, failsafe_kw: float = 0.0) -> bool:
+        """Cấu hình Failsafe timeout 42019 (U32 s) và Failsafe power 42405 (I32 kW, scale 1000)."""
+        high_d = (duration_sec >> 16) & 0xFFFF
+        low_d = duration_sec & 0xFFFF
+        res_d = self.transport.write_multiple_registers(address=42019, values=[high_d, low_d], slave=self.slave_id)
+        self._ensure_write_ok(res_d, f"Set failsafe timeout {duration_sec}s")
+        
+        raw_p = int(round(failsafe_kw * 1000))
+        high_p = (raw_p >> 16) & 0xFFFF
+        low_p = raw_p & 0xFFFF
+        res_p = self.transport.write_multiple_registers(address=42405, values=[high_p, low_p], slave=self.slave_id)
+        return self._ensure_write_ok(res_p, f"Set failsafe power {failsafe_kw}kW")
+
+    def get_supported_settings(self) -> list:
+        return [
+            "power_limit", "power_limit_kw", "power_limit_percent", "power_limit_w", "startup", "shutdown",
+            "sync_rtc", "rtc", "power_factor", "reactive_power", "export_limit", "failsafe", "operation_state"
+        ]
 
     # --------------------------------
     # Read power limit
     # --------------------------------
     def read_power_limit(self):
+        try:
+            res = self.transport.read_holding_registers(
+                address=35300,
+                count=4,
+                slave=self.slave_id
+            )
+            if res and not (hasattr(res, "isError") and res.isError()):
+                regs = res.registers
+                mode = regs[0]
+                limit_w = (regs[2] << 16) + regs[3]
+                cap = getattr(self, "capacity_kw", 60.0) or 60.0
+                return {
+                    "mode": mode,
+                    "limit_w": limit_w,
+                    "kw": round(limit_w / 1000.0, 2),
+                    "percent": round((limit_w / (cap * 1000.0)) * 100, 1)
+                }
+        except Exception:
+            pass
 
-        res = self.transport.read_holding_registers(
-            address=35300,
-            count=4,
-            slave=self.slave_id
-        )
+        try:
+            res = self.transport.read_holding_registers(address=40120, count=6, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                kw_limit = round(res.registers[0] * 0.1, 2)
+                pct_limit = round(res.registers[5] * 0.1, 1)
+                return {
+                    "mode": 1,
+                    "kw": kw_limit,
+                    "percent": pct_limit,
+                    "limit_w": int(kw_limit * 1000)
+                }
+        except Exception:
+            pass
 
-        if res.isError():
-            raise Exception(f"Read power limit failed: {res}")
+        return {"mode": 0, "limit_w": 0, "kw": 0.0, "percent": 0.0}
 
-        regs = res.registers
+    # --------------------------------
+    # Read power factor & reactive power
+    # --------------------------------
+    def read_power_factor(self) -> Optional[float]:
+        """Đọc cài đặt PF: thanh ghi 40122 (I16, scale 1000)."""
+        try:
+            res = self.transport.read_holding_registers(address=40122, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                val = res.registers[0]
+                if val > 32767:
+                    val -= 65536
+                return round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return None
 
-        # 35300 (Mode)
-        mode = regs[0]
+    def read_reactive_power(self) -> Dict[str, Any]:
+        """Đọc cài đặt công suất phản kháng: 40129 (I32 kVar, scale 1000)."""
+        result = {"kvar": 0.0, "raw": 0}
+        try:
+            res = self.transport.read_holding_registers(address=40129, count=2, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                raw = (res.registers[0] << 16) + res.registers[1]
+                if raw > 0x7FFFFFFF:
+                    raw -= 0x100000000
+                result["raw"] = raw
+                result["kvar"] = round(raw / 1000.0, 3)
+        except Exception:
+            pass
+        return result
 
-        # 35302, 35303 (Active power limit)
-        limit_w = (regs[2] << 16) + regs[3]
+    # --------------------------------
+    # Read export limit & failsafe
+    # --------------------------------
+    def read_export_limit(self) -> Dict[str, Any]:
+        """Đọc cài đặt bám tải tích hợp: 47415 (mode), 47416 (kW, 2 words), 47418 (%)."""
+        result = {"mode": 0, "mode_desc": "Unlimited", "limit_kw": 0.0, "limit_pct": 0.0}
+        modes = {0: "Unlimited", 5: "Zero Power", 6: "Limit by kW", 7: "Limit by Percent"}
+        try:
+            res = self.transport.read_holding_registers(address=47415, count=4, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                mode = res.registers[0]
+                raw_kw = (res.registers[1] << 16) + res.registers[2]
+                if raw_kw > 0x7FFFFFFF:
+                    raw_kw -= 0x100000000
+                raw_pct = res.registers[3]
+                if raw_pct > 32767:
+                    raw_pct -= 65536
+                result["mode"] = mode
+                result["mode_desc"] = modes.get(mode, f"Mode {mode}")
+                result["limit_kw"] = round(raw_kw / 1000.0, 3)
+                result["limit_pct"] = round(raw_pct / 10.0, 1)
+        except Exception:
+            pass
+        return result
 
-        return {
-            "mode": mode,
-            "limit_w": limit_w
+    def read_failsafe(self) -> Dict[str, Any]:
+        """Đọc cấu hình Failsafe: 42019 (timeout s), 42405 (failsafe kW)."""
+        result = {"timeout_sec": 0, "failsafe_kw": 0.0}
+        try:
+            res_t = self.transport.read_holding_registers(address=42019, count=2, slave=self.slave_id)
+            if res_t and not (hasattr(res_t, "isError") and res_t.isError()):
+                result["timeout_sec"] = (res_t.registers[0] << 16) + res_t.registers[1]
+            res_p = self.transport.read_holding_registers(address=42405, count=2, slave=self.slave_id)
+            if res_p and not (hasattr(res_p, "isError") and res_p.isError()):
+                val = (res_p.registers[0] << 16) + res_p.registers[1]
+                if val > 0x7FFFFFFF:
+                    val -= 0x100000000
+                result["failsafe_kw"] = round(val / 1000.0, 3)
+        except Exception:
+            pass
+        return result
+
+    # --------------------------------
+    # Read Operation State
+    # --------------------------------
+    def read_operation_state(self) -> Dict[str, Any]:
+        """
+        Đọc trạng thái vận hành Inverter từ Input Register 32089 (Device status).
+        Lưu ý: Không đọc 40200/40201 vì đây là thanh ghi Write-Only.
+        """
+        status_desc = {
+            0x0000: "Standby: initializing",
+            0x0001: "Standby: detecting insulation resistance",
+            0x0002: "Standby: detecting irradiation",
+            0x0003: "Standby: grid detecting",
+            0x0100: "Starting",
+            0x0200: "On-grid (Running)",
+            0x0201: "Grid connection: power limited",
+            0x0202: "Grid connection: self-derating",
+            0x0300: "Shutdown: fault",
+            0x0301: "Shutdown: command",
+            0x0302: "Shutdown: OVGR",
+            0x0303: "Shutdown: communication disconnected",
+            0x0304: "Shutdown: power limited",
+            0x0305: "Shutdown: manual startup required",
+            0x0306: "Shutdown: DC switches disconnected",
+            0x0307: "Shutdown: rapid cutoff",
+            0x0308: "Shutdown: input underpower",
+            0x0A00: "Standby: no irradiation",
         }
+        result = {"state": "UNKNOWN", "raw_status": 0, "description": "Unknown"}
+        try:
+            res = self.transport.read_holding_registers(address=32089, count=1, slave=self.slave_id)
+            if res and not (hasattr(res, "isError") and res.isError()):
+                code = res.registers[0]
+                result["raw_status"] = code
+                result["description"] = status_desc.get(code, f"Status code {code}")
+                if code in [0x0100, 0x0200, 0x0201, 0x0202]:
+                    result["state"] = "RUNNING"
+                elif 0x0300 <= code <= 0x0308:
+                    result["state"] = "STOPPED"
+                else:
+                    result["state"] = "STANDBY"
+        except Exception:
+            pass
+        return result
 
     # --------------------------------
     # Read actual inverter power
