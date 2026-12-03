@@ -478,6 +478,36 @@ class PollingService:
                                 "severity": fault_info["severity"],
                                 "created_at": batch.timestamp
                             })
+                elif inv.brand.upper() == "RENAC":
+                    errors_payload = []
+                    state_snapshot = self.fault_service.get_state_snapshot(inv.brand, status_code)
+                    errors_payload.append({
+                        "fault_code": state_snapshot["code"],
+                        "fault_description": state_snapshot["name"],
+                        "repair_instruction": state_snapshot["description"],
+                        "severity": state_snapshot["severity"],
+                        "created_at": batch.timestamp
+                    })
+
+                    from backend.services.fault_mappings import FAULT_MAPS, UNIFIED_FAULTS
+                    renac_map = FAULT_MAPS.get("RENAC", {})
+                    for table_idx in range(1, 9):
+                        table_val = raw_data.get(f"fault_table_{table_idx}", 0) or 0
+                        if table_val > 0:
+                            for bit in range(32):
+                                if table_val & (1 << bit):
+                                    fault_id = table_idx * 100 + bit
+                                    fault_info = renac_map.get(fault_id)
+                                    if fault_info:
+                                        unified_code = fault_info["id_unified"]
+                                        raw_inst = fault_info.get("repair_instruction", "")
+                                        errors_payload.append({
+                                            "fault_code": unified_code,
+                                            "fault_description": fault_info.get("name") or UNIFIED_FAULTS.get(unified_code, "UNKNOWN"),
+                                            "repair_instruction": self.fault_service.format_repair_instruction(inv.brand, fault_id, raw_inst),
+                                            "severity": fault_info["severity"],
+                                            "created_at": batch.timestamp
+                                        })
                 else:
                     errors_payload = self.fault_service.get_inverter_status_payload(inv.brand, status_code, fault_code, batch.timestamp)
                 # Check String Open Circuit

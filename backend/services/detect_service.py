@@ -449,3 +449,8 @@ def build_huawei_info_from_parsed(
         "usage_end_at": None,
         "replaced_by_id": None,
     }
+
+
+RENAC_MODEL = [
+    {"model": "NAC80K", "type_code": "0x32", "mppt": 4, "string_mppt": "1", "p_dc": 88.0, "p_ac": 80.0},
+]

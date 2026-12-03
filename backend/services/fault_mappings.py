@@ -785,12 +785,149 @@ GOODWE_FAULT_MAP = {
 # ALIASES — dùng cho fault_service.py
 # ============================================================
 
+RENAC_STATE_MAP = {
+    0: {"id_renac": 0, "id_unified": 12, "name": "CHỜ KHỞI TẠO", "severity": "STABLE", "description": "Thiết bị đang chờ khởi tạo (Waiting)"},
+    1: {"id_renac": 1, "id_unified": 15, "name": "TỰ KIỂM TRA", "severity": "STABLE", "description": "Thiết bị đang tự kiểm tra (Checking)"},
+    2: {"id_renac": 2, "id_unified": 1,  "name": "ĐANG VẬN HÀNH", "severity": "STABLE", "description": "Thiết bị đang hòa lưới bình thường (Normal)"},
+    3: {"id_renac": 3, "id_unified": 5,  "name": "LỖI", "severity": "ERROR", "description": "Thiết bị đang gặp sự cố (Fault)"},
+    4: {"id_renac": 4, "id_unified": 21, "name": "CHỜ PHỤC HỒI LƯỚI", "severity": "WARNING", "description": "Đang kết nối lại với lưới (Reconnecting)"},
+    5: {"id_renac": 5, "id_unified": 18, "name": "ĐANG NÂNG CẤP", "severity": "WARNING", "description": "Đang nạp firmware (Flash)"},
+}
+
+# Key = table_idx * 100 + bit (table_idx = 1..8 theo mục 2.4.9, bit = 0..31)
+RENAC_FAULT_MAP = {
+    # Table 1: General fault
+    131: {"id_renac": 131, "id_unified": 1007, "name": "Mất điện áp lưới (NoUtility)", "severity": "ERROR", "repair_instruction": "Kiểm tra kết nối lưới AC và cầu dao đầu ra."},
+    130: {"id_renac": 130, "id_unified": 1103, "name": "Sai cấu hình đầu vào PV (PVConfigWrong)", "severity": "ERROR", "repair_instruction": "Kiểm tra lại cài đặt chế độ MPPT (độc lập/song song)."},
+    129: {"id_renac": 129, "id_unified": 1201, "name": "Dòng rò nối đất quá cao (GroundIFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra cách điện dây DC/AC và tiếp địa."},
+    128: {"id_renac": 128, "id_unified": 1201, "name": "Lỗi dòng rò GFDI (GFDIFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra rò rỉ dòng điện PV xuống đất."},
+    127: {"id_renac": 127, "id_unified": 1404, "name": "Lỗi rơ le (uRelayFail)", "severity": "ERROR", "repair_instruction": "Kiểm tra rơ le đóng ngắt AC hoặc liên hệ bảo hành."},
+    121: {"id_renac": 121, "id_unified": 1408, "name": "Mất truyền thông HMI - Control (CommLose_HMI_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra cáp truyền thông giữa bo hiển thị và bo điều khiển."},
+    120: {"id_renac": 120, "id_unified": 1408, "name": "Mất truyền thông Master - Slave CPU (CommLose_M_S)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lỗi lặp lại."},
+    119: {"id_renac": 119, "id_unified": 1408, "name": "Mất truyền thông bo thu thập (CommLose_HMI_C)", "severity": "ERROR", "repair_instruction": "Kiểm tra cáp kết nối bo thu thập (combiner board)."},
+
+    # Table 2: Grid-side fault
+    231: {"id_renac": 231, "id_unified": 1001, "name": "Quá áp lưới pha R (GridOVP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha R."},
+    230: {"id_renac": 230, "id_unified": 1003, "name": "Thấp áp lưới pha R (GridUVP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha R."},
+    229: {"id_renac": 229, "id_unified": 1001, "name": "Quá áp lưới pha S (GridOVP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha S."},
+    228: {"id_renac": 228, "id_unified": 1003, "name": "Thấp áp lưới pha S (GridUVP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha S."},
+    227: {"id_renac": 227, "id_unified": 1001, "name": "Quá áp lưới pha T (GridOVP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha T."},
+    226: {"id_renac": 226, "id_unified": 1003, "name": "Thấp áp lưới pha T (GridUVP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới pha T."},
+    225: {"id_renac": 225, "id_unified": 1001, "name": "Quá áp lưới tổng (GridOVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới AC và ngưỡng bảo vệ."},
+    224: {"id_renac": 224, "id_unified": 1003, "name": "Thấp áp lưới tổng (GridUVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp lưới AC và kết nối dây."},
+    223: {"id_renac": 223, "id_unified": 1005, "name": "Quá tần số lưới pha R (GridOFP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    222: {"id_renac": 222, "id_unified": 1006, "name": "Thấp tần số lưới pha R (GridUFP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    221: {"id_renac": 221, "id_unified": 1005, "name": "Quá tần số lưới pha S (GridOFP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    220: {"id_renac": 220, "id_unified": 1006, "name": "Thấp tần số lưới pha S (GridUFP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    219: {"id_renac": 219, "id_unified": 1005, "name": "Quá tần số lưới pha T (GridOFP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    218: {"id_renac": 218, "id_unified": 1006, "name": "Thấp tần số lưới pha T (GridUFP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    217: {"id_renac": 217, "id_unified": 1005, "name": "Quá tần số lưới tổng (GridOFR)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    216: {"id_renac": 216, "id_unified": 1006, "name": "Thấp tần số lưới tổng (GridUFR)", "severity": "ERROR", "repair_instruction": "Kiểm tra tần số lưới điện."},
+    215: {"id_renac": 215, "id_unified": 1001, "name": "Quá áp dây R-S (GridOVP_RS)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây R-S."},
+    214: {"id_renac": 214, "id_unified": 1001, "name": "Quá áp dây S-T (GridOVP_ST)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây S-T."},
+    213: {"id_renac": 213, "id_unified": 1001, "name": "Quá áp dây T-R (GridOVP_TR)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây T-R."},
+    212: {"id_renac": 212, "id_unified": 1003, "name": "Thấp áp dây R-S (GridUVP_RS)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây R-S."},
+    211: {"id_renac": 211, "id_unified": 1003, "name": "Thấp áp dây S-T (GridUVP_ST)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây S-T."},
+    210: {"id_renac": 210, "id_unified": 1003, "name": "Thấp áp dây T-R (GridUVP_TR)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp dây T-R."},
+    209: {"id_renac": 209, "id_unified": 1004, "name": "Quá dòng phần cứng pha R (HwAcOCP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu ra AC pha R."},
+    208: {"id_renac": 208, "id_unified": 1004, "name": "Quá dòng phần cứng pha S (HwAcOCP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu ra AC pha S."},
+    207: {"id_renac": 207, "id_unified": 1004, "name": "Quá dòng phần cứng pha T (HwAcOCP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu ra AC pha T."},
+    206: {"id_renac": 206, "id_unified": 1004, "name": "Quá dòng phần cứng AC (HwAcOCP)", "severity": "ERROR", "repair_instruction": "Kiểm tra tải và kết nối AC."},
+    205: {"id_renac": 205, "id_unified": 1004, "name": "Quá dòng phần cứng AC không phục hồi (uHwAcOCP)", "severity": "ERROR", "repair_instruction": "Ngắt AC/DC và liên hệ bảo hành."},
+    204: {"id_renac": 204, "id_unified": 1004, "name": "Quá dòng phần mềm pha R (SwAcOCP_R)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện pha R."},
+    203: {"id_renac": 203, "id_unified": 1004, "name": "Quá dòng phần mềm pha S (SwAcOCP_S)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện pha S."},
+    202: {"id_renac": 202, "id_unified": 1004, "name": "Quá dòng phần mềm pha T (SwAcOCP_T)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện pha T."},
+    201: {"id_renac": 201, "id_unified": 1004, "name": "Quá dòng phần mềm AC (SwAcOCP)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện đầu ra AC."},
+    200: {"id_renac": 200, "id_unified": 1004, "name": "Quá dòng phần mềm AC không phục hồi (uSwAcOCP)", "severity": "ERROR", "repair_instruction": "Ngắt AC/DC và liên hệ bảo hành."},
+
+    # Table 3: PV & BUS input fault
+    331: {"id_renac": 331, "id_unified": 1102, "name": "Quá áp PV1 (Pv1OVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp hở mạch chuỗi PV1."},
+    330: {"id_renac": 330, "id_unified": 1102, "name": "Quá áp PV2 (Pv2OVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp hở mạch chuỗi PV2."},
+    329: {"id_renac": 329, "id_unified": 1102, "name": "Quá áp PV3 (Pv3OVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp hở mạch chuỗi PV3."},
+    328: {"id_renac": 328, "id_unified": 1102, "name": "Quá áp PV4 (Pv4OVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp hở mạch chuỗi PV4."},
+    325: {"id_renac": 325, "id_unified": 1108, "name": "Thấp áp PV1 (Pv1UVP)", "severity": "WARNING", "repair_instruction": "Kiểm tra điện áp chuỗi PV1."},
+    324: {"id_renac": 324, "id_unified": 1108, "name": "Thấp áp PV2 (Pv2UVP)", "severity": "WARNING", "repair_instruction": "Kiểm tra điện áp chuỗi PV2."},
+    323: {"id_renac": 323, "id_unified": 1108, "name": "Thấp áp PV3 (Pv3UVP)", "severity": "WARNING", "repair_instruction": "Kiểm tra điện áp chuỗi PV3."},
+    322: {"id_renac": 322, "id_unified": 1108, "name": "Thấp áp PV4 (Pv4UVP)", "severity": "WARNING", "repair_instruction": "Kiểm tra điện áp chuỗi PV4."},
+    319: {"id_renac": 319, "id_unified": 1202, "name": "Lỗi cách điện PV (PvIsoFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu nối MC4, cáp DC xem có bị chạm đất hoặc ẩm ướt."},
+    315: {"id_renac": 315, "id_unified": 1104, "name": "Quá dòng PV1 (SwOCP_PV1)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện chuỗi PV1."},
+    314: {"id_renac": 314, "id_unified": 1104, "name": "Quá dòng PV2 (SwOCP_PV2)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện chuỗi PV2."},
+    313: {"id_renac": 313, "id_unified": 1104, "name": "Quá dòng PV3 (SwOCP_PV3)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện chuỗi PV3."},
+    312: {"id_renac": 312, "id_unified": 1104, "name": "Quá dòng PV4 (SwOCP_PV4)", "severity": "ERROR", "repair_instruction": "Kiểm tra dòng điện chuỗi PV4."},
+    311: {"id_renac": 311, "id_unified": 1205, "name": "Quá dòng phần cứng Boost 1 (HwOCP_BST1)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu vào PV1 và liên hệ kỹ thuật."},
+    310: {"id_renac": 310, "id_unified": 1205, "name": "Quá dòng phần cứng Boost 2 (HwOCP_BST2)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu vào PV2 và liên hệ kỹ thuật."},
+    309: {"id_renac": 309, "id_unified": 1205, "name": "Quá dòng phần cứng Boost 3 (HwOCP_BST3)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu vào PV3 và liên hệ kỹ thuật."},
+    308: {"id_renac": 308, "id_unified": 1205, "name": "Quá dòng phần cứng Boost 4 (HwOCP_BST4)", "severity": "ERROR", "repair_instruction": "Kiểm tra đầu vào PV4 và liên hệ kỹ thuật."},
+    307: {"id_renac": 307, "id_unified": 1205, "name": "Quá dòng phần cứng Boost (HwOCP_BST)", "severity": "ERROR", "repair_instruction": "Kiểm tra mạch DC đầu vào."},
+    306: {"id_renac": 306, "id_unified": 1205, "name": "Quá dòng Boost không phục hồi (uHwOCP_BST)", "severity": "ERROR", "repair_instruction": "Ngắt DC/AC và liên hệ bảo hành."},
+    303: {"id_renac": 303, "id_unified": 1109, "name": "Quá áp phần cứng Bus DC (HwBusOVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp đầu vào PV."},
+    302: {"id_renac": 302, "id_unified": 1109, "name": "Quá áp Bus DC không phục hồi (uHwBusOVP)", "severity": "ERROR", "repair_instruction": "Ngắt DC/AC và liên hệ bảo hành."},
+    301: {"id_renac": 301, "id_unified": 1110, "name": "Thấp áp Bus DC (BusUVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp đầu vào PV."},
+    300: {"id_renac": 300, "id_unified": 1109, "name": "Quá áp Bus DC (BusOVP)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp đầu vào PV."},
+
+    # Table 4: Grid-side & consistency fault
+    431: {"id_renac": 431, "id_unified": 1016, "name": "Lỗi khóa pha (PLLFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra chất lượng và tần số lưới điện."},
+    430: {"id_renac": 430, "id_unified": 1016, "name": "Sai thứ tự pha lưới (PhaseSequenceFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra thứ tự đấu nối 3 pha R-S-T."},
+    429: {"id_renac": 429, "id_unified": 1015, "name": "Lỗi vượt qua thấp áp (LVRTFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra sự cố sụt áp lưới."},
+    407: {"id_renac": 407, "id_unified": 1703, "name": "Sai lệch đo điện áp lưới Master/Slave (ConsistVac)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lặp lại."},
+    406: {"id_renac": 406, "id_unified": 1703, "name": "Sai lệch đo tần số lưới Master/Slave (ConsistFac)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lặp lại."},
+    405: {"id_renac": 405, "id_unified": 1703, "name": "Sai lệch đo dòng rò Master/Slave (ConsistGFCI)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lặp lại."},
+    404: {"id_renac": 404, "id_unified": 1703, "name": "Sai lệch đo thành phần DC Master/Slave (ConsistDCI)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lặp lại."},
+    402: {"id_renac": 402, "id_unified": 1109, "name": "Mất cân bằng điện áp Bus DC (BusUnbalance)", "severity": "ERROR", "repair_instruction": "Kiểm tra cấu hình chuỗi PV và lưới điện."},
+    401: {"id_renac": 401, "id_unified": 1008, "name": "Mất cân bằng dòng điện 3 pha (IacRmsUnbalance)", "severity": "ERROR", "repair_instruction": "Kiểm tra kết nối 3 pha đầu ra AC."},
+    400: {"id_renac": 400, "id_unified": 1008, "name": "Mất cân bằng điện áp 3 pha (VacRmsUnbalance)", "severity": "ERROR", "repair_instruction": "Kiểm tra điện áp 3 pha lưới điện."},
+
+    # Table 5: DCI, GFCI & Temperature fault
+    531: {"id_renac": 531, "id_unified": 1209, "name": "Thành phần DC pha R cao (DciOVP_R)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, kiểm tra đầu ra AC."},
+    530: {"id_renac": 530, "id_unified": 1209, "name": "Thành phần DC pha S cao (DciOVP_S)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, kiểm tra đầu ra AC."},
+    529: {"id_renac": 529, "id_unified": 1209, "name": "Thành phần DC pha T cao (DciOVP_T)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, kiểm tra đầu ra AC."},
+    528: {"id_renac": 528, "id_unified": 1209, "name": "Thành phần DC quá ngưỡng (DciOCP)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter, liên hệ kỹ thuật nếu lặp lại."},
+    523: {"id_renac": 523, "id_unified": 1201, "name": "Nhảy dòng rò > 30mA", "severity": "ERROR", "repair_instruction": "Kiểm tra rò điện giàn pin và tiếp địa."},
+    522: {"id_renac": 522, "id_unified": 1201, "name": "Nhảy dòng rò > 60mA", "severity": "ERROR", "repair_instruction": "Kiểm tra rò điện giàn pin và tiếp địa."},
+    521: {"id_renac": 521, "id_unified": 1201, "name": "Nhảy dòng rò > 150mA", "severity": "ERROR", "repair_instruction": "Kiểm tra rò điện giàn pin và tiếp địa."},
+    520: {"id_renac": 520, "id_unified": 1201, "name": "Dòng rò > 300mA", "severity": "ERROR", "repair_instruction": "Kiểm tra rò điện giàn pin và tiếp địa."},
+    519: {"id_renac": 519, "id_unified": 1201, "name": "Lỗi dòng rò lặp lại > 5 lần (uGFCIOver5Times)", "severity": "ERROR", "repair_instruction": "Ngắt hệ thống và kiểm tra cách điện toàn bộ giàn pin."},
+    518: {"id_renac": 518, "id_unified": 1406, "name": "Lỗi cảm biến dòng rò GFCI (uHW_GFCI)", "severity": "ERROR", "repair_instruction": "Kiểm tra phần cứng cảm biến GFCI."},
+    515: {"id_renac": 515, "id_unified": 1305, "name": "Quá nhiệt module nghịch lưu (INV OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra quạt tản nhiệt và thông gió xung quanh inverter."},
+    514: {"id_renac": 514, "id_unified": 1305, "name": "Quá nhiệt module nghịch lưu 1 (INV1 OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra thông gió và làm sạch tản nhiệt."},
+    513: {"id_renac": 513, "id_unified": 1305, "name": "Quá nhiệt module nghịch lưu 2 (INV2 OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra thông gió và làm sạch tản nhiệt."},
+    512: {"id_renac": 512, "id_unified": 1305, "name": "Quá nhiệt module nghịch lưu 3 (INV3 OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra thông gió và làm sạch tản nhiệt."},
+    511: {"id_renac": 511, "id_unified": 1305, "name": "Quá nhiệt module Boost (BST OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra thông gió và làm sạch tản nhiệt."},
+    500: {"id_renac": 500, "id_unified": 1302, "name": "Quá nhiệt môi trường bên trong (AMB OV Temp)", "severity": "ERROR", "repair_instruction": "Kiểm tra thông gió và nhiệt độ phòng đặt máy."},
+
+    # Table 6: Internal hardware / CPU / EEPROM fault
+    631: {"id_renac": 631, "id_unified": 1409, "name": "Lỗi CPU phụ (RChipFault)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter hoặc liên hệ bảo hành."},
+    630: {"id_renac": 630, "id_unified": 1409, "name": "Lỗi CPU chính (MChipFault)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter hoặc liên hệ bảo hành."},
+    629: {"id_renac": 629, "id_unified": 1409, "name": "Lỗi CPU truyền thông (HMIChipFault)", "severity": "ERROR", "repair_instruction": "Khởi động lại inverter hoặc liên hệ bảo hành."},
+    627: {"id_renac": 627, "id_unified": 1407, "name": "Lỗi ghi EEPROM bo điều khiển", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành thay thế bo điều khiển."},
+    626: {"id_renac": 626, "id_unified": 1407, "name": "Lỗi đọc EEPROM bo điều khiển", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành thay thế bo điều khiển."},
+    625: {"id_renac": 625, "id_unified": 1407, "name": "Lỗi ghi EEPROM bo HMI", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành thay thế bo HMI."},
+    624: {"id_renac": 624, "id_unified": 1407, "name": "Lỗi đọc EEPROM bo HMI", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành thay thế bo HMI."},
+    607: {"id_renac": 607, "id_unified": 1411, "name": "Lỗi điện áp tham chiếu nội bộ (RefVFault)", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành kiểm tra bo điều khiển."},
+    606: {"id_renac": 606, "id_unified": 1409, "name": "Lỗi đồng hồ RTC bo truyền thông (RTCRWFault)", "severity": "WARNING", "repair_instruction": "Đồng bộ lại thời gian hoặc kiểm tra pin RTC."},
+    601: {"id_renac": 601, "id_unified": 1411, "name": "Lỗi nguồn phụ 1 (AuxPower1Fault)", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành kiểm tra khối nguồn phụ."},
+    600: {"id_renac": 600, "id_unified": 1411, "name": "Lỗi nguồn phụ 2 (AuxPower2Fault)", "severity": "ERROR", "repair_instruction": "Liên hệ bảo hành kiểm tra khối nguồn phụ."},
+
+    # Table 7: Non-common failure
+    731: {"id_renac": 731, "id_unified": 1110, "name": "Có áp PV nhưng mất áp Bus (uNoBusVoltFault)", "severity": "ERROR", "repair_instruction": "Kiểm tra mạch boost và liên hệ bảo hành."},
+    730: {"id_renac": 730, "id_unified": 1107, "name": "Mất cân bằng dòng đầu vào PV (PVCurrentUnbalanceFault)", "severity": "WARNING", "repair_instruction": "Kiểm tra các chuỗi PV đấu song song."},
+
+    # Table 8: Peripheral device failure
+    831: {"id_renac": 831, "id_unified": 1401, "name": "Lỗi quạt làm mát (DcFanFault)", "severity": "WARNING", "repair_instruction": "Kiểm tra và vệ sinh quạt làm mát."},
+    830: {"id_renac": 830, "id_unified": 1401, "name": "Lỗi quạt 1 (DcFan1Fault)", "severity": "WARNING", "repair_instruction": "Kiểm tra quạt 1 xem có kẹt hoặc đứt dây không."},
+    829: {"id_renac": 829, "id_unified": 1401, "name": "Lỗi quạt 2 (DcFan2Fault)", "severity": "WARNING", "repair_instruction": "Kiểm tra quạt 2 xem có kẹt hoặc đứt dây không."},
+    828: {"id_renac": 828, "id_unified": 1401, "name": "Lỗi quạt 3 (DcFan3Fault)", "severity": "WARNING", "repair_instruction": "Kiểm tra quạt 3 xem có kẹt hoặc đứt dây không."},
+    827: {"id_renac": 827, "id_unified": 1401, "name": "Lỗi quạt 4 (DcFan4Fault)", "severity": "WARNING", "repair_instruction": "Kiểm tra quạt 4 xem có kẹt hoặc đứt dây không."},
+    823: {"id_renac": 823, "id_unified": 1402, "name": "Cảnh báo chống sét (LightingAlarm)", "severity": "WARNING", "repair_instruction": "Kiểm tra module chống sét SPD."},
+}
+
 # Dict theo brand: FAULT_MAPS["HUAWEI"] -> HUAWEI_FAULT_MAP
 FAULT_MAPS = {
     "HUAWEI": HUAWEI_FAULT_MAP,
     "SUNGROW": SUNGROW_FAULT_MAP,
     "SOLIS": SOLIS_FAULT_MAP,
     "GOODWE": GOODWE_FAULT_MAP,
+    "RENAC": RENAC_FAULT_MAP,
 }
 
 # Dict theo brand: STATE_MAPS["HUAWEI"] -> HUAWEI_STATE_MAP
@@ -799,6 +936,7 @@ STATE_MAPS = {
     "SUNGROW": SUNGROW_STATE_MAP,
     "SOLIS": SOLIS_STATE_MAP,
     "GOODWE": GOODWE_STATE_MAP,
+    "RENAC": RENAC_STATE_MAP,
 }
 
 # ============================================================

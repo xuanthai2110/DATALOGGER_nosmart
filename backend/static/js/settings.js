@@ -1438,6 +1438,10 @@ async function startInverterScan() {
 
         brand = "GoodWe"; model = "GW150K-GT-G10"; driverName = "GoodWe";
 
+    } else if (selectedDriverTemplate === "renac_nac80k") {
+
+        brand = "Renac"; model = "NAC80K"; driverName = "Renac";
+
     }
 
     if (!brand || !driverName) {

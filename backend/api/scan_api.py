@@ -114,11 +114,12 @@ def get_models():
             "Sungrow": sorted(list(set(valid_sungrow))),
             "Huawei": sorted(list(set(valid_huawei))),
             "GoodWe": ["GW80KMT", "GW100K-GT", "GW150K-GT-G10"],
-            "Solis": ["100K", "110K", "S6_EH3P", "S6_EH3P10K", "S6_EH3P99_9K10_NV_YD_H"]
+            "Solis": ["100K", "110K", "S6_EH3P", "S6_EH3P10K", "S6_EH3P99_9K10_NV_YD_H"],
+            "Renac": ["NAC80K"],
         }
     except Exception as e:
         logger.error(f"[scan/models] Error: {e}")
-        return {"Sungrow": [], "Huawei": [], "GoodWe": [], "Solis": []}
+        return {"Sungrow": [], "Huawei": [], "GoodWe": [], "Solis": [], "Renac": []}
 
 # Global state for scanning
 class ScanState:
@@ -319,6 +320,9 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
     elif driver_name == "GoodWe":
         from backend.drivers.inverters.goodwe_gw80kmt import Goodwegw80kmt
         return Goodwegw80kmt
+    elif driver_name == "Renac":
+        from backend.drivers.inverters.renac_nac80k import Renacnac80k
+        return Renacnac80k
     raise ValueError(f"Unknown driver: {driver_name}")
 
 def _get_transport(comm: dict):
@@ -371,7 +375,7 @@ def background_scan(comm: dict):
     detect_info = None
     if brand_selected and model_selected:
         try:
-            from backend.services.detect_service import SUNGROW_MODEL, HUAWEI_MODEL, GOODWE_MODEL, SOLIS_MODEL
+            from backend.services.detect_service import SUNGROW_MODEL, HUAWEI_MODEL, GOODWE_MODEL, SOLIS_MODEL, RENAC_MODEL
             if brand_selected.lower() == "sungrow":
                 detect_info = next((m for m in SUNGROW_MODEL if m["model"] == model_selected), None)
             elif brand_selected.lower() == "huawei":
@@ -380,6 +384,8 @@ def background_scan(comm: dict):
                 detect_info = next((m for m in GOODWE_MODEL if m["model"] == model_selected), None)
             elif brand_selected.lower() == "solis":
                 detect_info = next((m for m in SOLIS_MODEL if m["model"] == model_selected), None)
+            elif brand_selected.lower() == "renac":
+                detect_info = next((m for m in RENAC_MODEL if m["model"] == model_selected), None)
         except Exception as e:
             logger.error(f"Error loading models from detect_service: {e}")
 
