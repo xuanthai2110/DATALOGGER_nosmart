@@ -24,6 +24,7 @@ from backend.services.control_service import ControlService
 from backend.services.zero_export_service import ZeroExportService
 from backend.communication.mqtt_subscriber import MqttSubscriber
 from backend.core import settings
+from backend.core.watchdog import check_workers_health, touch_heartbeat
 
 logging.basicConfig(
     level=logging.INFO,
@@ -136,7 +137,26 @@ def main():
         logger.info("ZeroExportWorker started.")
         
         logger.info("Polling Service operational. Press Ctrl+C to exit.")
+        poll_timeout = max(float(getattr(settings, "POLL_INTERVAL", 10.0)) * 6.0, 180.0)
+        persist_timeout = max(float(getattr(settings, "SNAPSHOT_INTERVAL", 300.0)) * 2.5, 180.0)
+        monitored_workers = [
+            ("PollingWorker", poll_worker, poll_timeout),
+            ("LogicWorker", logic_worker, None),
+            ("PersistenceWorker", persist_worker, persist_timeout),
+            ("BuildTeleWorker", build_tele_worker, 60.0),
+            ("RealtimePublisherWorker", realtime_pub_worker, None),
+            ("ScheduleWorker", schedule_worker, None),
+            ("EVNCommandWorker", evn_command_worker, None),
+            ("ZeroExportWorker", ze_worker, None),
+        ]
+
         while True:
+            touch_heartbeat("polling_supervisor")
+            healthy, reason = check_workers_health(monitored_workers)
+            if not healthy:
+                logger.critical(f"[Watchdog] {reason}. Exiting process for Docker restart...")
+                logging.shutdown()
+                os._exit(1)
             time.sleep(10)
 
     except KeyboardInterrupt:

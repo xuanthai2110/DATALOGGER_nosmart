@@ -11,6 +11,7 @@ from backend.db_manager.metadata import MetadataDB
 from backend.db_manager.realtime import RealtimeDB
 from backend.services.uploader_service import UploaderService
 from backend.core import settings
+from backend.core.watchdog import touch_heartbeat
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,14 +30,17 @@ def main():
     uploader = UploaderService(realtime_db, meta_db)
     
     logger.info("Uploader service ready. Monitoring outbox table...")
-    
+    touch_heartbeat("uploader")
+
     while True:
         try:
             # Kiểm kê và gửi dữ liệu từ outbox
             uploader.upload()
         except Exception as e:
             logger.error(f"Uploader loop error: {e}")
-        
+        finally:
+            touch_heartbeat("uploader")
+
         # Nghỉ 10 giây trước khi kiểm tra lại
         time.sleep(10)
 

@@ -22,6 +22,7 @@ class BuildTeleWorker(threading.Thread):
         self._trigger_queue = queue.Queue()
         self.max_outbox_rows = 1000
         self._disconnect_notified_projects = {}
+        self.last_heartbeat = time.monotonic()
 
     def stop(self):
         self._stop_event.set()
@@ -65,7 +66,8 @@ class BuildTeleWorker(threading.Thread):
 
             except Exception as e:
                 logger.error(f"Error in BuildTeleWorker loop: {e}", exc_info=True)
-            
+
+            self.last_heartbeat = time.monotonic()
             time.sleep(0.1)
 
     @staticmethod

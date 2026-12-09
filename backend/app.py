@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, Depends, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from typing import List
 
 # Add project root to path
@@ -134,6 +134,21 @@ def index():
     if index_file.exists():
         return FileResponse(str(index_file))
     return {"message": "Datalogger API is running. Frontend not found."}
+
+
+@app.get("/health", include_in_schema=False)
+def health_check():
+    """Lightweight healthcheck endpoint for Docker/Watchdog."""
+    try:
+        from backend.db_manager import MetadataDB
+
+        db = MetadataDB(app_config.METADATA_DB)
+        with db._connect() as conn:
+            conn.execute("SELECT 1").fetchone()
+        return {"status": "ok"}
+    except Exception as exc:
+        logger.warning(f"[HealthCheck] Failed: {exc}")
+        return JSONResponse(status_code=503, content={"status": "error", "detail": str(exc)})
 
 if __name__ == "__main__":
     import os

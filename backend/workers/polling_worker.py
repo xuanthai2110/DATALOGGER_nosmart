@@ -5,6 +5,7 @@ from backend.db_manager import CacheDB, RealtimeDB
 from backend.services.polling_service import PollingService
 from backend.services.project_service import ProjectService
 from backend.core import settings
+from backend.core.watchdog import touch_heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ class PollingWorker(threading.Thread):
         self.daemon = True
         self._stop_event = threading.Event()
         self.mqtt_sub = mqtt_sub
+        self.last_heartbeat = time.monotonic()
         
         # Đặt lại trạng thái bận của các cổng truyền thông khi khởi động dịch vụ Polling
         try:
@@ -31,6 +33,8 @@ class PollingWorker(threading.Thread):
 
     def run(self):
         logger.info(f"Polling Worker started (Interval: {self.interval}s)")
+        self.last_heartbeat = time.monotonic()
+        touch_heartbeat("polling")
         while not self._stop_event.is_set():
             t0 = time.time()
             try:
@@ -85,7 +89,9 @@ class PollingWorker(threading.Thread):
                     
             except Exception as e:
                 logger.error(f"Error in Polling Worker cycle: {e}")
-            
+
+            self.last_heartbeat = time.monotonic()
+            touch_heartbeat("polling")
             elapsed = time.time() - t0
             sleep_time = max(0.1, self.interval - elapsed)
             time.sleep(sleep_time)

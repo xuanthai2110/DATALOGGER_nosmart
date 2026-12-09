@@ -67,14 +67,17 @@ class PersistenceWorker(threading.Thread):
         self.daemon = True
         self._stop_event = threading.Event()
         self._last_purge_date = None
+        self.last_heartbeat = time.monotonic()
 
     def run(self):
         logger.info(f"Persistence Worker started (Interval: {self.interval}s)")
+        self.last_heartbeat = time.monotonic()
         while not self._stop_event.is_set():
             try:
                 self._save_snapshot()
             except Exception as e:
                 logger.error(f"Error in Persistence Worker snapshot: {e}")
+            self.last_heartbeat = time.monotonic()
             time.sleep(self.interval)
 
     def stop(self):
