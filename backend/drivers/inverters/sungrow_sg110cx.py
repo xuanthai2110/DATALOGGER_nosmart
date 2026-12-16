@@ -225,31 +225,18 @@ class Sungrowsg110cx(BaseDriver):
     # =========================================================
 
     def read_info(self) -> Dict[str, Any]:
-        from datetime import datetime
+        from backend.services.detect_service import build_sungrow_info_from_parsed
 
         try:
             parsed = self._read_group(self.register_map()["info"])
-            rated_kw = parsed.get("rated_power", 110.0) or 110.0
-
-            return {
-                "brand": "Sungrow",
-                "model": "SG110CX",
-                "serial_number": parsed.get("serial_number", ""),
-                "type_code": parsed.get("type_code"),
-                "capacity_kw": rated_kw,
-                "mppt_count": 9,
-                "firmware_version": "1.0",
-                "phase_count": 3,
-                "strings_per_mppt": 2,
-                "string_count": 18,
-                "rate_dc_kwp": rated_kw,
-                "rate_ac_kw": rated_kw,
-                "is_active": True,
-                "slave_id": self.slave_id,
-                "usage_start_at": datetime.now().isoformat(),
-                "usage_end_at": None,
-                "replaced_by_id": None,
-            }
+            return build_sungrow_info_from_parsed(
+                parsed,
+                slave_id=self.slave_id,
+                default_model="SG110CX",
+                default_kw=110.0,
+                default_mppt=9,
+                default_strings=18,
+            )
         except Exception:
             return {
                 "brand": "Sungrow",

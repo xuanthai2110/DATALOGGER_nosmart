@@ -207,6 +207,12 @@ class PollingService:
             driver_class = getattr(module, class_name)
             return driver_class(transport, slave_id=slave_id)
         except (ImportError, AttributeError) as e:
+            if brand.lower() == "sungrow":
+                from backend.drivers.inverters.sungrow_sg110cx import Sungrowsg110cx
+                logger.warning(
+                    f"[PollingService] Chưa có driver riêng cho Sungrow '{model}', dùng fallback Sungrowsg110cx."
+                )
+                return Sungrowsg110cx(transport, slave_id=slave_id)
             logger.error(
                 f"[PollingService] Thiếu driver cho {brand} model '{model}' "
                 f"(không tìm thấy {class_name} trong {module_name}): {e}"

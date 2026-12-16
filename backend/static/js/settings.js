@@ -1398,6 +1398,18 @@ async function startInverterScan() {
 
         brand = "Huawei"; model = "SUN2000-60KTL"; driverName = "Huawei";
 
+    } else if (selectedDriverTemplate === "sungrow_auto") {
+
+        brand = "Sungrow"; model = ""; driverName = "Sungrow";
+
+    } else if (selectedDriverTemplate === "sungrow_sg15ktl_m") {
+
+        brand = "Sungrow"; model = "SG15KTL-M"; driverName = "Sungrow";
+
+    } else if (selectedDriverTemplate === "sungrow_sg20ktl_m") {
+
+        brand = "Sungrow"; model = "SG20KTL-M"; driverName = "Sungrow";
+
     } else if (selectedDriverTemplate === "sungrow_sg33cx") {
 
         brand = "Sungrow"; model = "SG33CX"; driverName = "Sungrow";

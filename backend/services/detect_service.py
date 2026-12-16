@@ -451,6 +451,92 @@ def build_huawei_info_from_parsed(
     }
 
 
+def _parse_sungrow_type_codes(type_code) -> set[int]:
+    """Chuyển mã type_code Sungrow (thập phân hoặc hex '0x2C06,0x2C05') sang set[int]."""
+    if type_code is None or isinstance(type_code, bool):
+        return set()
+    if isinstance(type_code, int):
+        return {type_code}
+
+    codes = set()
+    for part in str(type_code).split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            codes.add(int(token, 16) if token.lower().startswith("0x") else int(token, 10))
+        except ValueError:
+            continue
+    return codes
+
+
+def resolve_sungrow_model(type_code=None):
+    """Tra cứu model Sungrow trong SUNGROW_MODEL theo type_code (thanh ghi 4999)."""
+    target_ids = _parse_sungrow_type_codes(type_code)
+    if not target_ids:
+        return None
+    for entry in get_models_by_brand("sungrow"):
+        if target_ids & _parse_sungrow_type_codes(entry.get("type_code")):
+            return entry
+    return None
+
+
+def build_sungrow_info_from_parsed(
+    parsed: dict,
+    slave_id: int,
+    default_model: str = "SG110CX",
+    default_kw: float = 110.0,
+    default_mppt: int = 9,
+    default_strings: int = 18,
+) -> dict:
+    """Chuẩn hóa dict read_info() cho driver Sungrow, ưu tiên mapping theo type_code từ SUNGROW_MODEL."""
+    from datetime import datetime
+
+    type_code = parsed.get("type_code")
+    matched = resolve_sungrow_model(type_code)
+    rated_kw = float(parsed.get("rated_power") or default_kw)
+
+    model_name = default_model
+    mppts = default_mppt
+    spm = default_strings // default_mppt if default_mppt > 0 else 2
+    total_strings = default_strings
+    rate_dc = rated_kw
+    rate_ac = rated_kw
+    capacity_kw = rated_kw
+
+    if matched:
+        model_name = matched["model"]
+        mppts = int(matched.get("mppt", mppts))
+        spm, calc_strings = parse_model_string_config(matched.get("string_mppt", "2"), mppts)
+        if calc_strings > 0:
+            total_strings = calc_strings
+        if matched.get("p_dc") is not None:
+            rate_dc = float(matched["p_dc"])
+        if matched.get("p_ac") is not None:
+            rate_ac = float(matched["p_ac"])
+            capacity_kw = rate_ac
+
+    return {
+        "brand": "Sungrow",
+        "model": model_name,
+        "type_code": type_code,
+        "serial_number": parsed.get("serial_number", ""),
+        "capacity_kw": capacity_kw,
+        "mppt_count": mppts,
+        "firmware_version": "1.0",
+        "phase_count": 3,
+        "strings_per_mppt": spm,
+        "string_count": total_strings,
+        "rate_dc_kwp": rate_dc,
+        "rate_ac_kw": rate_ac,
+        "is_active": True,
+        "slave_id": slave_id,
+        "usage_start_at": datetime.now().isoformat(),
+        "usage_end_at": None,
+        "replaced_by_id": None,
+    }
+
+
 RENAC_MODEL = [
     {"model": "NAC80K", "type_code": "0x32", "mppt": 4, "string_mppt": "1", "p_dc": 88.0, "p_ac": 80.0},
 ]
