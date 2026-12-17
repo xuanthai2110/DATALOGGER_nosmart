@@ -38,6 +38,7 @@ class PollingService:
         
         # Bộ đếm lỗi kết nối cho từng Inverter (6 lần mới báo lỗi truyền thông)
         self._inv_fail_counts: Dict[int, int] = {}
+        self._daily_total_bases: Dict[int, Dict[str, Any]] = {}
         
         # Caching logic
         self._config_cache = []
@@ -206,6 +207,55 @@ class PollingService:
         self._config_cache = []
         self._last_refresh = 0
 
+    def _resolve_missing_e_daily(self, inverter_id: int, raw_data: Dict[str, Any]) -> None:
+        """Fallback tính E_daily từ E_total trong ngày khi driver (như FoxESS HTTP) không có thanh ghi E_daily."""
+        if raw_data.get("e_daily") is not None or raw_data.get("e_total") is None:
+            return
+        try:
+            e_total = float(raw_data["e_total"])
+        except (TypeError, ValueError):
+            return
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        meta_db = getattr(self.project_svc, "metadata_db", None)
+        setting_key = f"inv_daily_base_{inverter_id}"
+
+        base_info = self._daily_total_bases.get(inverter_id)
+        if not base_info and meta_db is not None:
+            try:
+                raw_saved = meta_db.get_setting(setting_key)
+                if raw_saved:
+                    base_info = json.loads(raw_saved)
+            except Exception:
+                base_info = None
+
+        if not base_info or base_info.get("date") != today_str:
+            base_total = e_total
+            # Nếu restart giữa ngày, khôi phục từ bản ghi sớm nhất trong ngày ở RealtimeDB nếu có
+            if self.realtime_db is not None:
+                try:
+                    with self.realtime_db._connect() as conn:
+                        row = conn.execute(
+                            "SELECT E_total, E_daily FROM inverter_ac_realtime "
+                            "WHERE inverter_id = ? AND created_at LIKE ? ORDER BY id ASC LIMIT 1",
+                            (inverter_id, f"{today_str}%"),
+                        ).fetchone()
+                    if row and row[0] is not None:
+                        base_total = max(0.0, float(row[0]) - float(row[1] or 0.0))
+                except Exception:
+                    pass
+            base_info = {"date": today_str, "base_total": round(base_total, 2)}
+            self._daily_total_bases[inverter_id] = base_info
+            if meta_db is not None:
+                try:
+                    meta_db.set_setting(setting_key, json.dumps(base_info))
+                except Exception:
+                    pass
+        else:
+            self._daily_total_bases[inverter_id] = base_info
+
+        raw_data["e_daily"] = max(0.0, round(e_total - float(base_info["base_total"]), 2))
+
     def _get_driver(self, brand: str, transport, slave_id: int, model: str = None):
         if not brand or not model:
             return None
@@ -327,6 +377,7 @@ class PollingService:
                     except Exception as e:
                         logger.warning(f"[PollingService] Error checking time drift for inverter {inv.id}: {e}")
 
+                self._resolve_missing_e_daily(inv.id, raw_data)
                 clean = self.normalization.normalize(raw_data, last_data=last_ac, device_id=inv.id)
                 batch.ac_data.append({"inverter_id": inv.id, "data": clean})
 
