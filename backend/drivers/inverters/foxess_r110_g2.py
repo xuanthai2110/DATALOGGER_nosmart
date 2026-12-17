@@ -10,6 +10,7 @@ class Foxessr110g2(BaseDriver):
     def __init__(self, transport, slave_id: int = 1):
         self.transport = transport
         self.slave_id = int(slave_id or 1)
+        self._rated_kw: Optional[float] = None
 
     @staticmethod
     def _s16(val: int) -> int:
@@ -93,6 +94,7 @@ class Foxessr110g2(BaseDriver):
         rated_kw = 110.0
         if r702 and len(r702) > 2 and r702[2] not in (0, 0xFFFF):
             rated_kw = round(r702[2] / 10.0, 2)
+        self._rated_kw = rated_kw
 
         return {
             "brand": "FoxESS",
@@ -228,14 +230,61 @@ class Foxessr110g2(BaseDriver):
         data.update(self._parse_65000(r65000))
         return data
 
+    @staticmethod
+    def _crc16_modbus(data: bytes) -> bytes:
+        crc = 0xFFFF
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xA001 if (crc & 1) else (crc >> 1)
+        return crc.to_bytes(2, "little")
+
+    def _write_704_controls(
+        self, enable: Optional[bool] = None, percent: Optional[float] = None
+    ) -> bool:
+        r704 = self._read_sunspec_block(704)
+        if len(r704) < 15:
+            raise RuntimeError(f"Invalid SunSpec 704 response length: {len(r704)}")
+
+        regs = list(r704[2:15])  # 13 registers starting at 0x9D6A (40298)
+        if enable is not None:
+            regs[1] = 1 if enable else 0  # r704[3]: Limit Max Power Pct Enable
+        if percent is not None:
+            clamped = max(0.0, min(100.0, float(percent)))
+            regs[2] = int(round(clamped * 10))  # r704[4]: Limit Max Power Pct Setpoint (0.1%)
+
+        frame = (
+            bytes([self.slave_id, 0x10])
+            + (0x9D6A).to_bytes(2, "big")
+            + len(regs).to_bytes(2, "big")
+            + bytes([len(regs) * 2])
+            + b"".join((int(v) & 0xFFFF).to_bytes(2, "big") for v in regs)
+        )
+        cmd_hex = (frame + self._crc16_modbus(frame)).hex()
+        resp = self.transport.post_json("/api/v1/sunspec/modbus_rw", {"cmd": cmd_hex})
+        if resp.get("errno") != 0:
+            raise RuntimeError(f"FoxESS modbus_rw failed: {resp}")
+        return True
+
     def enable_power_limit(self, enable: bool) -> bool:
-        return False
+        return self._write_704_controls(enable=enable)
 
     def write_power_limit_kw(self, kw: float) -> bool:
-        return False
+        rated_kw = self._rated_kw
+        if not rated_kw:
+            try:
+                r702 = self._read_sunspec_block(702)
+                if len(r702) > 2 and r702[2] not in (0, 0xFFFF):
+                    rated_kw = round(r702[2] / 10.0, 2)
+                    self._rated_kw = rated_kw
+            except Exception:
+                pass
+        rated_kw = rated_kw or 110.0
+        percent = (float(kw) / rated_kw) * 100.0
+        return self.write_power_limit_percent(percent)
 
     def write_power_limit_percent(self, percent: float) -> bool:
-        return False
+        return self._write_704_controls(enable=True, percent=percent)
 
 
 FoxessR110G2 = Foxessr110g2
