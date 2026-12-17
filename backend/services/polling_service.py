@@ -89,7 +89,24 @@ class PollingService:
                 return t
 
             # 4. Kiểm tra xem com_port/host của config trong DB đã được mở transport nào chưa
-            if config.comm_type == "TCP":
+            if config.comm_type == "HTTP":
+                from backend.communication.http import HTTPTransport
+                host = config.host or "192.168.1.3"
+                port = config.port or 80
+                for existing_t in self.transports.values():
+                    if isinstance(existing_t, HTTPTransport) and existing_t.host == host and existing_t.port == port:
+                        self.transports[target_id] = existing_t
+                        self.transports[comm_id] = existing_t
+                        return existing_t
+
+                timeout = config.timeout or 3.0
+                t = HTTPTransport(host=host, port=port, timeout=timeout)
+                t.connect()
+                self.transports[target_id] = t
+                self.transports[comm_id] = t
+                logger.info(f"[PollingService] Connected HTTPTransport for comm_config ID={target_id} ({host}:{port})")
+                return t
+            elif config.comm_type == "TCP":
                 host = config.host or "127.0.0.1"
                 port = config.port or 502
                 for existing_t in self.transports.values():
@@ -213,6 +230,12 @@ class PollingService:
                     f"[PollingService] Chưa có driver riêng cho Sungrow '{model}', dùng fallback Sungrowsg110cx."
                 )
                 return Sungrowsg110cx(transport, slave_id=slave_id)
+            if brand.lower() == "foxess":
+                from backend.drivers.inverters.foxess_r110_g2 import Foxessr110g2
+                logger.warning(
+                    f"[PollingService] Chưa có driver riêng cho FoxESS '{model}', dùng fallback Foxessr110g2."
+                )
+                return Foxessr110g2(transport, slave_id=slave_id)
             logger.error(
                 f"[PollingService] Thiếu driver cho {brand} model '{model}' "
                 f"(không tìm thấy {class_name} trong {module_name}): {e}"

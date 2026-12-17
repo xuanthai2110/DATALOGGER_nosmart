@@ -163,13 +163,14 @@ class MetadataDB(BaseDB):
             );
             """)
 
-            # Seed default communication configurations (ID 1 to 5)
+            # Seed default communication configurations (ID 1 to 6)
             for cid, dev, ctype, h, p, cp, br, db, pa, sb, to, st, en in [
                 (1, "RS485_0", "RTU", "", 502, "/dev/ttyUSB0", 9600, 8, "N", 1, 1.0, 1, 30),
                 (2, "RS485_1", "RTU", "", 502, "/dev/ttyUSB1", 9600, 8, "N", 1, 1.0, 1, 30),
                 (3, "RS485_2", "RTU", "", 502, "/dev/ttyUSB2", 9600, 8, "N", 1, 1.0, 1, 30),
                 (4, "RS485_3", "RTU", "", 502, "/dev/ttyUSB3", 9600, 8, "N", 1, 1.0, 1, 30),
                 (5, "TCP", "TCP", "192.168.1.10", 502, "", 9600, 8, "N", 1, 1.0, 1, 30),
+                (6, "HTTP", "HTTP", "192.168.1.3", 80, "", 9600, 8, "N", 1, 3.0, 1, 1),
             ]:
                 cursor.execute("SELECT id FROM comm_config WHERE id = ?", (cid,))
                 if not cursor.fetchone():

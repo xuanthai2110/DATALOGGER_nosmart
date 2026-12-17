@@ -1148,7 +1148,7 @@ async function deleteComm(id) {
 
 function loadCommSettings() {
 
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 6; i++) {
 
         const c = settingsComms.find(x => x.id === i);
 
@@ -1200,33 +1200,33 @@ function loadCommSettings() {
 
         } else {
 
-            // TCP
+            // TCP (5) & HTTP (6)
 
-            const hostEl = document.getElementById(`comm-host-5`);
+            const hostEl = document.getElementById(`comm-host-${i}`);
 
-            const portEl = document.getElementById(`comm-port-5`);
+            const portEl = document.getElementById(`comm-port-${i}`);
 
-            const timeoutEl = document.getElementById(`comm-timeout-5`);
+            const timeoutEl = document.getElementById(`comm-timeout-${i}`);
 
-            const startEl = document.getElementById(`comm-start-5`);
+            const startEl = document.getElementById(`comm-start-${i}`);
 
-            const endEl = document.getElementById(`comm-end-5`);
+            const endEl = document.getElementById(`comm-end-${i}`);
 
-            const mmEl = document.getElementById(`comm-multimaster-5`);
+            const mmEl = document.getElementById(`comm-multimaster-${i}`);
 
-            const roleEl = document.getElementById(`comm-role-5`);
+            const roleEl = document.getElementById(`comm-role-${i}`);
 
 
 
-            if (hostEl) hostEl.value = c.host || '192.168.1.10';
+            if (hostEl) hostEl.value = c.host || (i === 6 ? '192.168.1.3' : '192.168.1.10');
 
-            if (portEl) portEl.value = c.port || 502;
+            if (portEl) portEl.value = c.port || (i === 6 ? 80 : 502);
 
-            if (timeoutEl) timeoutEl.value = c.timeout || 1.0;
+            if (timeoutEl) timeoutEl.value = c.timeout || (i === 6 ? 3.0 : 1.0);
 
             if (startEl) startEl.value = c.slave_id_start || 1;
 
-            if (endEl) endEl.value = c.slave_id_end || 30;
+            if (endEl) endEl.value = c.slave_id_end || (i === 6 ? 1 : 30);
 
             if (mmEl) mmEl.value = c.multi_master ? "1" : "0";
 
@@ -1282,27 +1282,35 @@ async function saveCommSettings() {
 
         
 
-        // TCP (ID 5)
+        // TCP (ID 5) & HTTP (ID 6)
 
-        const tcpBody = {
+        for (let i = 5; i <= 6; i++) {
 
-            host: document.getElementById(`comm-host-5`).value.trim(),
+            const hostEl = document.getElementById(`comm-host-${i}`);
 
-            port: parseInt(document.getElementById(`comm-port-5`).value),
+            if (!hostEl) continue;
 
-            timeout: parseFloat(document.getElementById(`comm-timeout-5`).value),
+            const netBody = {
 
-            slave_id_start: parseInt(document.getElementById(`comm-start-5`).value),
+                host: hostEl.value.trim(),
 
-            slave_id_end: parseInt(document.getElementById(`comm-end-5`).value),
+                port: parseInt(document.getElementById(`comm-port-${i}`).value),
 
-            multi_master: document.getElementById(`comm-multimaster-5`).value === "1",
+                timeout: parseFloat(document.getElementById(`comm-timeout-${i}`).value),
 
-            is_master: document.getElementById(`comm-role-5`).value === "1"
+                slave_id_start: parseInt(document.getElementById(`comm-start-${i}`).value),
 
-        };
+                slave_id_end: parseInt(document.getElementById(`comm-end-${i}`).value),
 
-        promises.push(apiCall(`/comm/5`, 'PATCH', tcpBody));
+                multi_master: document.getElementById(`comm-multimaster-${i}`).value === "1",
+
+                is_master: document.getElementById(`comm-role-${i}`).value === "1"
+
+            };
+
+            promises.push(apiCall(`/comm/${i}`, 'PATCH', netBody));
+
+        }
 
         
 
@@ -1310,7 +1318,7 @@ async function saveCommSettings() {
 
         if (results.every(r => r && !r.error)) {
 
-            alert("Lưu cấu hình truyền thông RS-485 và TCP thành công!");
+            alert("Lưu cấu hình truyền thông RS-485, TCP và HTTP thành công!");
 
             loadSettings();
 
@@ -1453,6 +1461,10 @@ async function startInverterScan() {
     } else if (selectedDriverTemplate === "renac_nac80k") {
 
         brand = "Renac"; model = "NAC80K"; driverName = "Renac";
+
+    } else if (selectedDriverTemplate === "foxess_r110_g2") {
+
+        brand = "FoxESS"; model = "R110-G2"; driverName = "FoxESS";
 
     }
 
@@ -1829,6 +1841,8 @@ function getCommLabel(comm) {
         if (comm.id === 4) return "RS485_3";
 
         if (comm.id === 5) return "TCP";
+
+        if (comm.id === 6) return "HTTP";
 
         return comm.driver || 'Unknown';
 

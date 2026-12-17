@@ -38,8 +38,9 @@ def _find_comm_id(comm: dict) -> Optional[int]:
         comms = db.get_comm_config()
         for c in comms:
             if c.comm_type == comm.get("comm_type"):
-                if c.comm_type == "TCP":
-                    if c.host == comm.get("host") and int(c.port) == int(comm.get("port", 502)):
+                if c.comm_type in ("TCP", "HTTP"):
+                    default_port = 80 if c.comm_type == "HTTP" else 502
+                    if c.host == comm.get("host") and int(c.port or default_port) == int(comm.get("port") or default_port):
                         return c.id
                 else:
                     if c.com_port and comm.get("com_port") and c.com_port.strip() == comm.get("com_port").strip():
@@ -323,9 +324,21 @@ def _get_driver_class(driver_name: str, brand: str = None, model: str = None):
     elif driver_name == "Renac":
         from backend.drivers.inverters.renac_nac80k import Renacnac80k
         return Renacnac80k
+    elif driver_name == "FoxESS":
+        from backend.drivers.inverters.foxess_r110_g2 import Foxessr110g2
+        return Foxessr110g2
     raise ValueError(f"Unknown driver: {driver_name}")
 
 def _get_transport(comm: dict):
+    if comm["comm_type"] == "HTTP":
+        from backend.communication.http import HTTPTransport
+        t = HTTPTransport(
+            host=comm["host"],
+            port=comm.get("port", 80),
+            timeout=comm.get("timeout", 3.0),
+        )
+        t.connect()
+        return t
     if comm["comm_type"] == "TCP":
         from backend.communication.modbus_tcp import ModbusTCP
         t = ModbusTCP(
