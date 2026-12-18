@@ -61,11 +61,11 @@ class Foxessr110g2(BaseDriver):
                 {"name": "rated_power", "sunspec_id": 702, "offset": 2, "length": 1, "type": "uint16", "scale": 0.1},
             ],
             "ac": [
-                {"name": "p_inv_w", "sunspec_id": 701, "offset": 11, "type": "sint16", "scale": 1.0},
-                {"name": "q_inv_var", "sunspec_id": 701, "offset": 12, "type": "sint16", "scale": 1.0},
+                {"name": "p_inv_w", "sunspec_id": 701, "offset": 8, "type": "sint16", "sf_offset": 31},
+                {"name": "q_inv_var", "sunspec_id": 701, "offset": 10, "type": "sint16", "sf_offset": 31},
+                {"name": "pf", "sunspec_id": 701, "offset": 11, "type": "sint16", "sf_offset": 32},
                 {"name": "grid_hz", "sunspec_id": 701, "offset": 13, "type": "uint16", "scale": 0.01},
                 {"name": "e_total", "sunspec_id": 701, "offset": 16, "length": 2, "type": "uint32", "scale": 0.1},
-                {"name": "pf", "sunspec_id": 701, "offset": 18, "type": "sint16", "scale": 0.001},
             ],
             "dc_and_strings": [
                 {"name": "strings_1_20", "sunspec_id": 65000, "offset": 26, "length": 40},
@@ -118,15 +118,19 @@ class Foxessr110g2(BaseDriver):
     def _parse_701(self, r701: List[int]) -> Dict[str, Any]:
         if len(r701) < 28:
             return {}
+        w_sf = self._s16(r701[31]) if len(r701) > 31 and r701[31] != 0xFFFF else 2
+        pf_sf = self._s16(r701[32]) if len(r701) > 32 and r701[32] != 0xFFFF else -3
+        w_scale = 10.0 ** w_sf
+        pf_scale = 10.0 ** pf_sf
         return {
             "state_id": r701[3],
             "inv_state": r701[4],
             "fault_code": 0,
-            "p_inv_w": float(self._s16(r701[11])),
-            "q_inv_var": float(self._s16(r701[12])),
+            "p_inv_w": round(self._s16(r701[8]) * w_scale, 1),
+            "q_inv_var": round(self._s16(r701[10]) * w_scale, 1),
             "grid_hz": round(r701[13] / 100.0, 2),
             "e_total": round(self._u32(r701[16], r701[17]) / 10.0, 2),
-            "pf": round(self._s16(r701[18]) / 1000.0, 3),
+            "pf": round(self._s16(r701[11]) * pf_scale, 3),
             "i_a": round(r701[19] / 10.0, 2),
             "v_ab": round(r701[20] / 10.0, 1),
             "v_a": round(r701[21] / 10.0, 1),
@@ -162,6 +166,11 @@ class Foxessr110g2(BaseDriver):
             data[f"mppt_{mppt_idx + 1}_current"] = round(string_currents[s1] + string_currents[s2], 2)
 
         data["p_dc_w"] = round(p_dc_w, 1)
+
+        if len(r65000) > 118:
+            p_65000 = float(self._u32(r65000[117], r65000[118]))
+            if p_65000 > 0:
+                data["p_inv_w_65000"] = p_65000
 
         if len(r65000) > 135:
             raw_t = r65000[130]
@@ -227,7 +236,13 @@ class Foxessr110g2(BaseDriver):
         data.update(self.read_info())
         data.update(self.read_ac())
         r65000 = self._read_sunspec_block(65000)
-        data.update(self._parse_65000(r65000))
+        parsed_65000 = self._parse_65000(r65000)
+        p_65000 = parsed_65000.pop("p_inv_w_65000", None)
+        if p_65000 is not None:
+            p_701 = float(data.get("p_inv_w", 0.0) or 0.0)
+            if p_701 == 0.0 or abs(p_65000 - p_701) <= 1500.0:
+                data["p_inv_w"] = p_65000
+        data.update(parsed_65000)
         return data
 
     @staticmethod
